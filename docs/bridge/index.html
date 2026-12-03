@@ -501,10 +501,23 @@
         <div class="card gw" id="gwCard">
           <div class="cardbuy"><span class="ci" aria-hidden="true">🌐</span><div>
             <div class="send-head"><h3>Bring EURC or cirBTC to Arc</h3><span class="pill" id="gwNet">…</span></div>
-            <p>Through Circle Gateway, as the same coin: no swap. Deposit it on the chain where it sits, then send it to Arc; Circle mints it in your wallet there, no gas needed on Arc.</p></div></div>
+            <p>As the same coin: no swap. EURC goes straight to Arc over Circle's CCTP in seconds; or, like cirBTC, through Circle Gateway: deposit it on the chain where it sits, then send it to Arc. Either way Circle mints it in your wallet there, no gas needed on Arc.</p></div></div>
           <div class="seg2 gw-tok" id="gwTok">
             <button type="button" class="on" data-tok="EURC">EURC</button>
             <button type="button" data-tok="cirBTC">cirBTC</button>
+          </div>
+          <!-- EURC over CCTP for non-USDC: one transfer on the source chain, Circle mints on Arc -->
+          <div id="gdBox" hidden>
+            <div class="gw-step"><span>Fastest · straight to Arc</span><span id="gdWalletBal"></span></div>
+            <div class="gw-row">
+              <select class="field" id="gdFrom" aria-label="Send EURC from chain"></select>
+              <input class="field" id="gdAmt" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="EURC to send to Arc">
+              <button type="button" class="sw-max" id="gdMax">MAX</button>
+            </div>
+            <div class="sw-details" id="gdQuote" hidden></div>
+            <button type="button" class="btn" id="gdGo">Send EURC to Arc</button>
+            <div class="hint" id="gdHint"></div>
+            <div class="gw-step"><span>Or through Circle Gateway</span></div>
           </div>
           <div class="gw-step"><span>Your Gateway balance</span><button type="button" class="sw-max" id="gwReload">Refresh</button></div>
           <div class="gw-bal" id="gwBal">Connect a wallet to see it.</div>
@@ -590,12 +603,13 @@
   <div class="bx-pair">
     <section class="bx-card bx-info"><h2 class="nx-eyebrow">Supported chains</h2>
       <div class="chains" id="chainPills"></div>
-      <p>Fast transfers arrive in about 20 seconds where Circle offers them. From Solana, SOL or any Solana token becomes USDC on Arc in one LI.FI route, signed in Phantom, Solflare or Backpack; the USDC lands at your Arc address (Phantom carries one, or type it in). From Sui, USDC goes over Circle's CCTP and lands in seconds, signed in Slush, Phantom or Suiet; SUI and other Sui tokens are swapped into USDC first by LI.FI, which makes two signatures. Sui's network fee is paid in SUI; about 0.01 SUI in the wallet is enough. EURC (from Base, Avalanche, World Chain or Ethereum) and cirBTC (from Ethereum) arrive as themselves through Circle Gateway, under "EURC · cirBTC": a deposit into your Gateway balance, credited once that chain finalizes it (seconds on Avalanche, about 15 to 20 minutes elsewhere), then one signature sends it to Arc.</p>
+      <p>Fast transfers arrive in about 20 seconds where Circle offers them. From Solana, SOL or any Solana token becomes USDC on Arc in one LI.FI route, signed in Phantom, Solflare or Backpack; the USDC lands at your Arc address (Phantom carries one, or type it in). From Sui, USDC goes over Circle's CCTP and lands in seconds, signed in Slush, Phantom or Suiet; SUI and other Sui tokens are swapped into USDC first by LI.FI, which makes two signatures. Sui's network fee is paid in SUI; about 0.01 SUI in the wallet is enough. Under "EURC · cirBTC", EURC from Base, Ink, Ethereum, World Chain or Avalanche goes straight to Arc over Circle's CCTP: one approval, one transfer, and Circle mints it on Arc in seconds. EURC and cirBTC (from Ethereum) can also go through Circle Gateway: a deposit into your Gateway balance, credited once that chain finalizes it (seconds on Avalanche, about 15 to 20 minutes elsewhere), then one signature sends it to Arc.</p>
     </section>
     <section class="bx-card bx-info"><h2 class="nx-eyebrow">Fees</h2>
       <dl class="fees">
         <div><dt>Circle</dt><dd>A few basis points on fast transfers (none on standard), plus about 0.02 USDC to mint on Arc for you.</dd></div>
         <div><dt>LI.FI swaps</dt><dd>The pool's price and a fixed fee of a cent or two.</dd></div>
+        <div><dt>EURC over CCTP</dt><dd>Circle's fee, a few cents paid in the source chain's gas coin (ETH, or AVAX on Avalanche), so the whole amount lands. No interface fee.</dd></div>
         <div><dt>Circle Gateway</dt><dd>EURC and cirBTC: the source chain's gas and the mint on Arc, taken from your Gateway balance and shown before you sign.</dd></div>
         <div><dt>A NEW ONE</dt><dd>On mainnet, 0.25% of a non-USDC payment goes to the floor, shown as its own line. On Gateway the same 0.25%, only when the extra Gateway gas it causes stays under a fifth of it; otherwise nothing.</dd></div>
       </dl>
@@ -1887,8 +1901,9 @@ let onrampCfg = null, onrampKit = null, onrampWidget = null, onrampBusy = false;
 
   function gwButtons() {
     const dep = S("gwDepGo"), sp = S("gwSpGo");
-    dep.disabled = gwBusy; dep.textContent = sendAccount ? "Deposit into Gateway" : "Connect a wallet";
-    sp.disabled = gwBusy || !gwQuoted || !!gwQuoted.short;
+    dep.disabled = gwBusy || gdBusy; dep.textContent = sendAccount ? "Deposit into Gateway" : "Connect a wallet";
+    sp.disabled = gwBusy || gdBusy || !gwQuoted || !!gwQuoted.short;
+    gdButtons();
   }
   function gwRenderFrom() {
     const sel = S("gwFrom"), keep = sel.value;
@@ -1978,16 +1993,175 @@ let onrampCfg = null, onrampKit = null, onrampWidget = null, onrampBusy = false;
     } catch (e) { if (run === gwQuoteRun) gwSay(gwErr(e), "bad"); }
   }
 
+  // ---- EURC straight to Arc over CCTP for non-USDC (live on mainnet since Dec 2026). The approval
+  // goes to EURC's TokenManager, not the service; Iris signs a fee quote (forwarded mint, plus fast
+  // finality where Circle offers it) that the transfer carries, and the fee is paid in the source
+  // chain's gas coin, so the whole amount lands on Arc. Circle waives its 0.25 EUR transfer fee
+  // when Arc is an end. No interface fee on this route. Addresses: developers.circle.com,
+  // cctp/expanded-assets/references/contract-addresses, checked against Iris /v2/cctpx/tokens.
+  const GD_TOKEN_ID = "0x6ca9e29fa53becc29becaf4a90b9ca7a995ad4d2234880da13ca38c657fb241c";
+  const GD_SERVICE = "0x431871229103b780868f8C6BB820cd16ECf942BC";
+  const GD_MANAGER = "0x8c27579e24F9f19D96724e19fC059dAcd1469e10";
+  const GD_ARC_EURC = "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1";
+  const GD_IRIS = "https://iris-api.circle.com";
+  const GD_ARC_DOMAIN = 26;
+  const GD_CHAINS = net === "mainnet" ? {
+    Base: { name: "Base", id: 8453, domain: 6, fast: true, gas: "ETH", rpc: "https://mainnet.base.org", explorer: "https://basescan.org", eurc: "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42" },
+    Ink: { name: "Ink", id: 57073, domain: 21, fast: true, gas: "ETH", rpc: "https://rpc-gel.inkonchain.com", explorer: "https://explorer.inkonchain.com", eurc: "0x7956dB5b0e49d12CF9f1216BBb8f60e2D719A63f" },
+    Ethereum: { name: "Ethereum", id: 1, domain: 0, fast: true, gas: "ETH", rpc: "https://ethereum-rpc.publicnode.com", explorer: "https://etherscan.io", eurc: "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c" },
+    World_Chain: { name: "World Chain", id: 480, domain: 14, fast: true, gas: "ETH", rpc: "https://worldchain-mainnet.g.alchemy.com/public", explorer: "https://worldscan.org", eurc: "0x1C60ba0A0eD1019e8Eb035E6daF4155A5cE2380B" },
+    // Avalanche attests fast on its own: no fast transfer, standard finality
+    Avalanche: { name: "Avalanche", id: 43114, domain: 1, fast: false, gas: "AVAX", rpc: "https://api.avax.network/ext/bc/C/rpc", explorer: "https://snowtrace.io", eurc: "0xC891EB4cbdEFf6e073e859e987815Ed1505c2ACD" },
+  } : {};
+  const GD_SERVICE_ABI = [
+    "function crossChainTransfer(bytes32 tokenId, uint256 amount, uint32 destinationDomain, bytes destinationAddress, bytes32 destinationCaller, uint32 minFinalityThreshold, tuple(bytes signedQuote, address refundAddress) claim, bool autoExecuteHookData, bytes hookData) payable",
+  ];
+  let gdWallet = null, gdBusy = false, gdQuoteT = null, gdQuoteRun = 0;
+  const gdOn = () => gwTok === "EURC" && Object.keys(GD_CHAINS).length > 0;
+  const gdSay = (html, cls) => { S("gdHint").innerHTML = html; S("gdHint").className = "hint" + (cls ? " " + cls : ""); };
+  const gdPad = (a) => a.slice(2).toLowerCase().padStart(64, "0");
+  const gdGasFmt = (wei, ch) => Number(ethers.formatEther(wei)).toLocaleString("en-US", { maximumSignificantDigits: 2 }) + " " + ch.gas;
+  function gdButtons() {
+    const b = S("gdGo");
+    b.disabled = gdBusy || gwBusy;
+    b.textContent = sendAccount ? "Send EURC to Arc" : "Connect a wallet";
+  }
+  function gdRender() {
+    S("gdBox").hidden = !gdOn();
+    const sel = S("gdFrom"), keep = sel.value;
+    sel.innerHTML = Object.entries(GD_CHAINS).map(([k, c]) => `<option value="${k}">${swEsc(c.name)}</option>`).join("");
+    if (GD_CHAINS[keep]) sel.value = keep;
+    gdButtons();
+  }
+  async function gdWalletBal() {
+    const k = S("gdFrom").value, ch = GD_CHAINS[k], who = sendAccount;
+    gdWallet = null; S("gdWalletBal").textContent = "";
+    if (!who || !ch || !gdOn()) return;
+    try {
+      const v = BigInt(await wcRead(ch.rpc, "eth_call", [{ to: ch.eurc, data: "0x70a08231" + gdPad(who) }, "latest"]));
+      if (k !== S("gdFrom").value || who !== sendAccount) return;
+      gdWallet = v; S("gdWalletBal").textContent = "In wallet: " + gwFmt(v, "EURC");
+    } catch {}
+  }
+  // a signed fee quote from Iris; it expires in about two minutes, so the transfer asks for a fresh one
+  async function gdQuoteFor(ch, v, to) {
+    const requests = [{ type: "FORWARD", params: { msgType: "TransferMessage", destinationAddress: to } }];
+    if (ch.fast) requests.unshift({ type: "PRE_FINALITY" });
+    const r = await fetch(`${GD_IRIS}/v2/quote/cctpx/${GD_TOKEN_ID}/${ch.domain}/${GD_ARC_DOMAIN}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: v.toString(), feeToken: ethers.ZeroAddress, requests }),
+    });
+    const body = await r.json().catch(() => null);
+    if (!r.ok || !body || !/^0x[0-9a-f]+$/i.test(body.signedQuote || "")) throw new Error("Circle did not quote this transfer" + (body && (body.message || body.error) ? ": " + String(body.message || body.error).slice(0, 120) : "."));
+    return { signedQuote: body.signedQuote, fee: BigInt(body.feeTotalAmount || "0") };
+  }
+  function gdQuoteSoon() { clearTimeout(gdQuoteT); gdQuoteRun++; S("gdQuote").hidden = true; gdQuoteT = setTimeout(gdPreview, 500); }
+  async function gdPreview() {
+    const run = ++gdQuoteRun, ch = GD_CHAINS[S("gdFrom").value], v = gwParse(S("gdAmt").value, "EURC");
+    if (!ch || !v || !sendAccount) return;
+    try {
+      const q = await gdQuoteFor(ch, v, sendAccount);
+      if (run !== gdQuoteRun) return;
+      S("gdQuote").innerHTML = [
+        ["You receive on Arc", `<b>${swEsc(gwFmt(v, "EURC"))}</b>`],
+        [`Circle's fee, in ${swEsc(ch.gas)} on ${swEsc(ch.name)}`, `<b>${swEsc(gdGasFmt(q.fee, ch))}</b>`],
+        ["Interface fee", "<b>none</b>"],
+        ["Arrives", `<b>${ch.fast ? "about 20 seconds" : "in seconds"}</b>`],
+      ].map(([k, val]) => `<div><span>${k}</span>${val}</div>`).join("");
+      S("gdQuote").hidden = false;
+      if (gdWallet != null && v > gdWallet) gdSay(`Your wallet holds ${swEsc(gwFmt(gdWallet, "EURC"))} on ${swEsc(ch.name)}.`, "bad");
+      else if (/^Your wallet holds /.test(S("gdHint").textContent)) gdSay("");
+    } catch (e) { if (run === gdQuoteRun) gdSay(gwErr(e), "bad"); }
+  }
+  async function gdEnsureChain(ch) {
+    const want = BigInt(ch.id), hex = "0x" + ch.id.toString(16);
+    if ((await walletChain()) === want) return;
+    try { await wallet().request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] }); }
+    catch (e) {
+      if (e.code === 4001) throw new Error(`Switch to ${ch.name} was refused in the wallet.`);
+      if (e.code !== 4902 && !/unrecognized|not added|4902/i.test(String(e.message))) throw e;
+      await wallet().request({ method: "wallet_addEthereumChain", params: [{
+        chainId: hex, chainName: ch.name, nativeCurrency: { name: ch.gas, symbol: ch.gas, decimals: 18 },
+        rpcUrls: [ch.rpc], blockExplorerUrls: [ch.explorer] }] });
+    }
+    for (let i = 0; i < 20 && (await walletChain()) !== want; i++) await new Promise((r) => setTimeout(r, 250));
+    if ((await walletChain()) !== want) throw new Error(`The wallet is not on ${ch.name}.`);
+  }
+  // a receipt through the chain's public RPC, with an end to the wait
+  async function gdMined(ch, hash, label) {
+    gdSay(`${label} · tx ${swEsc(hash.slice(0, 10))}… · waiting for the block on ${swEsc(ch.name)}…`);
+    const until = Date.now() + 300000;
+    while (Date.now() < until) {
+      let rc = null;
+      try { rc = await wcRead(ch.rpc, "eth_getTransactionReceipt", [hash]); } catch {}
+      if (rc) { if (rc.status !== "0x1") throw new Error(`${label} failed on ${ch.name} (tx ${hash.slice(0, 10)}…).`); return rc; }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    throw new Error(`Still not mined after 5 minutes (tx ${hash.slice(0, 10)}…). Check your wallet's activity.`);
+  }
+  const gdArcBal = (who) => erc20On(GD_ARC_EURC).balanceOf(who);
+  async function gdSend() {
+    if (gdBusy || gwBusy) return;
+    if (!sendAccount) { await sendConnect(); gdWalletBal(); gdButtons(); return; }
+    const k = S("gdFrom").value, ch = GD_CHAINS[k], v = gwParse(S("gdAmt").value, "EURC"), to = sendAccount;
+    if (!ch) return;
+    if (!v) { gdSay("Enter an amount to send.", "bad"); return; }
+    if (gdWallet != null && v > gdWallet) { gdSay(`Your wallet holds ${swEsc(gwFmt(gdWallet, "EURC"))} on ${swEsc(ch.name)}.`, "bad"); return; }
+    gdBusy = true; gdButtons(); gwButtons();
+    try {
+      // the service must still point at the TokenManager we approve, or nothing is sent
+      const mgr = await wcRead(ch.rpc, "eth_call", [{ to: GD_SERVICE, data: ethers.id("resolveTokenManager(bytes32)").slice(0, 10) + GD_TOKEN_ID.slice(2) }, "latest"]);
+      if (ethers.getAddress("0x" + String(mgr).slice(-40)) !== ethers.getAddress(GD_MANAGER)) throw new Error("Circle's EURC route on this chain changed; nothing was sent. Use Gateway below.");
+      gdSay(`Confirm in your wallet. It switches to ${swEsc(ch.name)}.`);
+      await gdEnsureChain(ch);
+      const signer = await new ethers.BrowserProvider(wallet(), ch.id).getSigner();
+      if (ethers.getAddress(await signer.getAddress()) !== to) throw new Error("The wallet switched accounts; check and try again.");
+      const allowed = BigInt(await wcRead(ch.rpc, "eth_call", [{ to: ch.eurc, data: "0xdd62ed3e" + gdPad(to) + gdPad(GD_MANAGER) }, "latest"]));
+      if (allowed < v) {
+        gdSay("1 of 2 · Approve EURC for Circle's transfer, in your wallet.");
+        const tx = await new ethers.Contract(ch.eurc, ["function approve(address,uint256) returns (bool)"], signer).approve(GD_MANAGER, v);
+        await gdMined(ch, tx.hash, "Approval sent");
+      }
+      const before = await gdArcBal(to).catch(() => null);
+      const q = await gdQuoteFor(ch, v, to);
+      gdSay(`${allowed < v ? "2 of 2 · " : ""}Send in your wallet. Circle's fee is ${swEsc(gdGasFmt(q.fee, ch))}, paid in ${swEsc(ch.gas)}.`);
+      const svc = new ethers.Contract(GD_SERVICE, GD_SERVICE_ABI, signer);
+      const tx = await svc.crossChainTransfer(GD_TOKEN_ID, v, GD_ARC_DOMAIN, to, ethers.ZeroHash, ch.fast ? 1000 : 2000,
+        { signedQuote: q.signedQuote, refundAddress: ethers.ZeroAddress }, false, "0x", { value: q.fee });
+      await gdMined(ch, tx.hash, "Sent");
+      const srcLink = ` <a href="${swEsc(ch.explorer + "/tx/" + tx.hash)}" target="_blank" rel="noopener noreferrer">View on ${swEsc(ch.name)}</a>`;
+      S("gdAmt").value = ""; S("gdQuote").hidden = true; gdWalletBal();
+      // Circle mints on Arc; watch the balance so the page can say it landed
+      gdSay(`Burned on ${swEsc(ch.name)}. Circle is minting ${swEsc(gwFmt(v, "EURC"))} on Arc…${srcLink}`);
+      const until = Date.now() + 600000;
+      while (before != null && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 4000));
+        const now = await gdArcBal(to).catch(() => null);
+        if (now != null && now >= before + v) {
+          gdSay(`Landed: ${swEsc(gwFmt(v, "EURC"))} in ${swEsc(to.slice(0, 6) + "…" + to.slice(-4))} on Arc.${srcLink}`, "good");
+          try { sendRefresh(); swRefreshBalances(); swLoadHeld(); } catch {}
+          return;
+        }
+      }
+      gdSay(`Sent from ${swEsc(ch.name)}; the mint on Arc is taking longer than usual. It lands by itself; check your Arc balance in a few minutes.${srcLink}`, "good");
+    } catch (e) { gdSay(gwErr(e), "bad"); }
+    finally { gdBusy = false; gdButtons(); gwButtons(); }
+  }
+
   function gwSetup() {
     if (gwReady) return; gwReady = true;
+    S("gdFrom").addEventListener("change", () => { gdWalletBal(); gdQuoteSoon(); });
+    S("gdAmt").addEventListener("input", gdQuoteSoon);
+    S("gdMax").onclick = () => { if (gdWallet) { S("gdAmt").value = gwStr(gdWallet, "EURC"); gdQuoteSoon(); } };
+    S("gdGo").onclick = gdSend;
     S("gwNet").textContent = net === "mainnet" ? "ARC MAINNET" : "ARC TESTNET";
     S("gwNet").classList.toggle("test", net !== "mainnet");
     document.querySelectorAll("#gwTok button").forEach((b) => b.addEventListener("click", () => {
-      if (gwBusy || b.dataset.tok === gwTok) return;
+      if (gwBusy || gdBusy || b.dataset.tok === gwTok) return;
       gwTok = b.dataset.tok;
       document.querySelectorAll("#gwTok button").forEach((x) => x.classList.toggle("on", x === b));
       S("gwDepAmt").value = ""; S("gwSpAmt").value = ""; gwSay(""); gwBal = {};
-      gwRenderFrom(); gwRenderBal(); gwRefresh(); gwWalletBal();
+      gwRenderFrom(); gwRenderBal(); gwRefresh(); gwWalletBal(); gdRender(); gdWalletBal();
     }));
     S("gwFrom").addEventListener("change", gwWalletBal);
     S("gwSrc").addEventListener("change", () => { gwRenderBal(); gwQuoteSoon(); });
@@ -2039,13 +2213,13 @@ let onrampCfg = null, onrampKit = null, onrampWidget = null, onrampBusy = false;
       } catch (e) { gwSay(gwErr(e), "bad"); }
       finally { gwBusy = false; gwButtons(); }
     };
-    if (wallet() && wallet().on) wallet().on("accountsChanged", () => setTimeout(() => { if (gwShown()) { gwRefresh(); gwWalletBal(); } }, 0));
-    gwRenderFrom();
+    if (wallet() && wallet().on) wallet().on("accountsChanged", () => setTimeout(() => { if (gwShown()) { gwRefresh(); gwWalletBal(); gdWalletBal(); gdButtons(); } }, 0));
+    gwRenderFrom(); gdRender();
   }
   window.gwShow = async () => {
     gwSetup();
     if (!sendAccount) await sendConnectSilently();
-    gwButtons(); gwRenderBal(); gwRefresh(); gwWalletBal();
+    gwButtons(); gwRenderBal(); gwRefresh(); gwWalletBal(); gdButtons(); gdWalletBal();
   };
 
   sendPick();
