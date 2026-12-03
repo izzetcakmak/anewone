@@ -188,8 +188,12 @@
     <li><strong>From Sui:</strong> USDC goes over Circle's CCTP and lands in seconds, signed in Slush, Phantom or Suiet.
       SUI and other Sui tokens are swapped into USDC first by LI.FI, which makes two signatures. Sui's network fee is
       paid in SUI; about 0.01 SUI in the wallet is enough.</li>
-    <li><strong>EURC and cirBTC through Circle Gateway:</strong> under "EURC · cirBTC" they arrive on Arc as themselves,
-      not as USDC. Deposit EURC (Base, Avalanche, World Chain or Ethereum) or cirBTC (Ethereum) into your Gateway
+    <li><strong>EURC straight to Arc over CCTP:</strong> under "EURC · cirBTC", EURC from Base, Ink, Ethereum, World Chain
+      or Avalanche arrives on Arc as itself, not as USDC. One approval the first time, then one transfer on the source
+      chain; Circle mints it in your wallet on Arc in about 20 seconds, with no gas needed on Arc. Circle's fee is a few
+      cents paid in the source chain's gas coin (ETH, or AVAX on Avalanche), so the whole amount lands; no interface fee.</li>
+    <li><strong>EURC and cirBTC through Circle Gateway:</strong> the same tab also takes the Gateway route, the only one
+      for cirBTC. Deposit EURC (Base, Avalanche, World Chain or Ethereum) or cirBTC (Ethereum) into your Gateway
       balance; once that chain finalizes the deposit (seconds on Avalanche, about 15 to 20 minutes elsewhere), one
       signature sends it to Arc and Circle mints it in your wallet there, with no gas needed on Arc.</li>
     <li><strong>Swap on Arc:</strong> the same page swaps USDC for tokens already on Arc (cirBTC, WETH and more), which is
