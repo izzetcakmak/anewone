@@ -1677,7 +1677,7 @@
     <div><b class="vt-card-t"></b><p class="vt-card-s"></p></div>
     <button type="button" aria-haspopup="dialog">Cast your vote</button>
   </div>
-  <!-- Weekly USDC prize (fun/week.js): hidden until data/floor.json carries the week's board -->
+  <!-- Weekly USDC prize (fun/week.js): the race ended 5 Dec 2026, so week.js keeps this card hidden -->
   <div class="vt-card" id="wkCard" hidden>
     <div class="vt-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg></div>
     <div><b class="vt-card-t"></b><p class="vt-card-s"></p></div>
@@ -1776,7 +1776,7 @@
     <div id="earnList" class="rail-list rail-list-open"></div>
     <button class="rail-more" id="earnMore" type="button" hidden>Show more</button>
     </section>
-    <div class="rail-foot">This week = USDC bought and sold since Sunday 09:00 UTC, updated with every trade; in a prize week the Top 10 enter the <a href="fun/?prize=1">draw</a>. Earnings = sells + what is still held at today's curve price − buys. Wallet-to-wallet transfers are not seen. Team wallets are left out.</div>
+    <div class="rail-foot">This week = USDC bought and sold since Sunday 09:00 UTC, updated with every trade. Earnings = sells + what is still held at today's curve price − buys. Wallet-to-wallet transfers are not seen. Team wallets are left out.</div>
   </aside>
   </div><!-- /shell -->
 
@@ -5048,8 +5048,8 @@ function renderLiveRail() {
 /* ---- the right rail: this week's board and top earners ------------------------------
    This week is USDC volume per wallet since Sunday 09:00 UTC, team excluded: data/floor.json's
    week from the scanner (monitor/week.mjs) plus the trades the page has read since, combined by
-   fun/week.js (window.anewoneWeekBoard). Prize weeks and $NOAH buyback weeks alternate; in a
-   prize week its Top 10 enter the draw, in a buyback week there is no board.
+   fun/week.js (window.anewoneWeekBoard). The prize race that once used this board ended on
+   5 Dec 2026; the board now runs every week as a plain volume leaderboard.
    Earnings come from statsIdx.net, the same per (token, trader) ledger that gives holder
    counts: sells out + held × today's curve price − buys in, summed over every coin. It
    refreshes with every ingested trade. */
@@ -5100,10 +5100,9 @@ function renderLeaders() {
   const rowCls = (addr) => "bprow" + (addr.toLowerCase() === me ? " me" : "");
   const medal = (r) => (r <= 3 ? ` g${r}` : "");
 
-  // this week: the Top 10 enter the prize draw, the rows below the line are the next in.
-  // fun/week.js builds it live: the published week plus the trades this page has read since.
+  // this week's volume board. fun/week.js builds it live: the published week plus the trades
+  // this page has read since. (While the prize race ran, a buyback week showed no board.)
   const wk = window.anewoneWeekBoard ? window.anewoneWeekBoard() : undefined;
-  // a buyback week has no race: the board waits for the next one (fun/week.js says when)
   const ranked = wk && wk.kind !== "burn" ? wk.top : [];
   const aShow = activeOpen ? ranked : ranked.slice(0, shortRows());
   aBox.innerHTML = aShow.length ? aShow.map((w, i) => `<div class="${rowCls(w.a)}${i === 10 ? " cut" : ""}${i >= 10 ? " out" : ""}">

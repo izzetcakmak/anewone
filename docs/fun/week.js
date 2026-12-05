@@ -11,14 +11,20 @@
 // data/prizes.json, edited by hand after each Sunday. This file draws the banner card, the nav pill
 // and the pop-up, and hands the board to the right rail (renderLeaders in fun/index.html).
 // Opens from the card, the pill or a link with ?prize=1.
+//
+// ENDED (5 Dec 2026): the prize race is over. With PROGRAM_ENDED the banner card, the nav pill and
+// the pop-up stay hidden and ?prize=1 opens nothing; the "This week" volume board in the right rail
+// keeps running every week as a plain leaderboard, with no race and no draw behind it.
 (() => {
+  const PROGRAM_ENDED = true;
   const FIRST_WEEK = "2026-10-25"; // the first prize week; buyback and prize weeks alternate from here
   const DRAW_HOUR = 9, DAY = 864e5, WEEK = 7 * DAY;
   const FIRST_MS = Date.parse(FIRST_WEEK + "T09:00:00Z");
   // the Sunday 09:00 UTC that opened the week holding ms (1970-01-04 was a Sunday)
   const weekStartMs = (ms) => { const d = Math.floor((ms - DRAW_HOUR * 36e5) / DAY); return (d - ((d + 4) % 7)) * DAY + DRAW_HOUR * 36e5; };
   // "warmup" before the first prize week, then "prize" and "burn" in turn
-  const kindOf = (startMs) => { const n = Math.round((startMs - FIRST_MS) / WEEK); return n < 0 ? "warmup" : n % 2 === 0 ? "prize" : "burn"; };
+  // once the program has ended every week is a plain "volume" week, so the board never empties
+  const kindOf = (startMs) => { if (PROGRAM_ENDED) return "volume"; const n = Math.round((startMs - FIRST_MS) / WEEK); return n < 0 ? "warmup" : n % 2 === 0 ? "prize" : "burn"; };
   const RULES = "docs.html#weekly-prize";
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -119,6 +125,7 @@
   function paint() {
     if (typeof renderLeaders === "function") { try { renderLeaders(); } catch {} }
     const card = $("#wkCard"), pill = $("#wkPill");
+    if (PROGRAM_ENDED) { if (card) card.hidden = true; if (pill) pill.hidden = true; return; }
     const w = liveWeek();
     if (card) {
       card.hidden = !w;
@@ -273,6 +280,12 @@
 
   // ---- wire up
   function init() {
+    if (PROGRAM_ENDED) { // only the board is kept: no card, pill, pop-up or ?prize=1
+      setInterval(paint, 15_000);
+      setInterval(load, 5 * 60_000);
+      load();
+      return;
+    }
     const card = $("#wkCard"), pill = $("#wkPill");
     if (card) $("button", card).addEventListener("click", () => open());
     if (pill) pill.addEventListener("click", () => open());
