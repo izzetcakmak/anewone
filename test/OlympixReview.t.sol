@@ -153,12 +153,27 @@ contract OlympixReviewTest is Test {
         vm.expectRevert("too many owners");
         arcade.addOwner(address(0x9999));
 
-        // a full owner set still trades within ordinary gas
+        // A full owner set costs each trade about one fee-slot write per extra owner, nothing more.
+        // Measured against the same trade on a one-owner platform rather than against a fixed
+        // number, so the bound does not move with the compiler or forge version.
+        ANewOne solo = new ANewOne(V0, GRAD, address(0), address(0), address(0));
+        vm.prank(creator);
+        address soloToken = solo.createToken("Noah's Arc", "NOAH", "ipfs://noah", IMG);
         address token = _launch();
+
         uint256 g = gasleft();
         vm.prank(alice);
+        solo.buy{value: 100e18}(soloToken, 0);
+        uint256 oneOwner = g - gasleft();
+
+        g = gasleft();
+        vm.prank(alice);
         arcade.buy{value: 100e18}(token, 0);
-        assertLt(g - gasleft(), 400_000);
+        uint256 fullSet = g - gasleft();
+
+        emit log_named_uint("trade gas, one owner", oneOwner);
+        emit log_named_uint("trade gas, full owner set", fullSet);
+        assertLt(fullSet - oneOwner, (cap - 1) * 30_000, "each extra owner costs more than one fee-slot write");
     }
 
     // ------------------------------------------------------------------ F-05
