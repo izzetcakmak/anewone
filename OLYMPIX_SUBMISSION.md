@@ -19,7 +19,7 @@ The contract has no upgrade path, so the fixes below are in the repository and a
 |---|---|---|
 | `src/ANewOne.sol` (contracts `ANewOne` and `ANewOneToken`) | `c18058b3c31639e39aebc395290e03e77123f7644cc8f8ac9e97dfd54053768b` | `be038596d01495f9f9e8230479cfea5461219b3574056df5deb5aac4c4a18eeb` |
 
-Hashes are of the file as stored in git (LF line endings): `git show 9798e4d:src/ANewOne.sol | sha256sum` before, `git show 55c341f:src/ANewOne.sol | sha256sum` after. The fixes are in commit `55c341f70949d3bdc03ae7626814ece10559a26a`.
+Hashes are of the file as stored in git (LF line endings): `git show 9798e4d:src/ANewOne.sol | sha256sum` before, `git show 55c341f:src/ANewOne.sol | sha256sum` after. The fixes are in commit `55c341f70949d3bdc03ae7626814ece10559a26a`; the commit to scan is `429bc6833e77c8807761002adf08ed5997ed103f` (same contract source, one test bound corrected, see section 3).
 
 Out of scope: `test/`, `script/`, `lib/` (vendored OpenZeppelin `Math`).
 
@@ -88,6 +88,8 @@ Coverage by finding:
 | F-02, F-03, F-06, F-09 | Current behavior pinned by existing tests: `test_ownersCanOnlyClaim_adminHoldsEveryPower`, the `"migration off"` and `reopenCurve` tests in `ANewOneMigration.t.sol`, `test_creatorFeeExpiresAfter7Days`, `test_sweepExpiredByAnyone`, `test_freshFeesNeverInheritExpiredWindow`, `test_antiSnipeCapInEarlyBlocks` |
 
 `ANewOneMainnetFork.t.sol` is skipped unless an Arc mainnet RPC is configured.
+
+Update, 8 Dec 2026: GitHub CI (forge 1.10.1) failed `test_F04_ownerSetIsCapped` at `55c341f`, measuring 403,152 gas against the test's fixed 400,000 bound (forge 1.7.1 passed it). Commit `429bc6833e77c8807761002adf08ed5997ed103f` makes the bound relative to the same trade on a one-owner platform. Only the test changed: `src/ANewOne.sol` and its hashes above are identical, so `429bc68` is the commit to scan.
 
 ## 4. Open items
 
