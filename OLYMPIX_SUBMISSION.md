@@ -17,7 +17,9 @@ The contract has no upgrade path, so the fixes below are in the repository and a
 
 | Path | SHA-256 before the review | SHA-256 after the fixes |
 |---|---|---|
-| `src/ANewOne.sol` (contracts `ANewOne` and `ANewOneToken`) | `55b587396015435338f6a649894d016f982b9e6a84beea8c9f680e475650d521` | `9074b5b3edbc0fe2470671a8909d767053e224437f63c410a8e2f8c652b53eaf` |
+| `src/ANewOne.sol` (contracts `ANewOne` and `ANewOneToken`) | `c18058b3c31639e39aebc395290e03e77123f7644cc8f8ac9e97dfd54053768b` | `be038596d01495f9f9e8230479cfea5461219b3574056df5deb5aac4c4a18eeb` |
+
+Hashes are of the file as stored in git (LF line endings): `git show 9798e4d:src/ANewOne.sol | sha256sum` before, `git show 55c341f:src/ANewOne.sol | sha256sum` after. The fixes are in commit `55c341f70949d3bdc03ae7626814ece10559a26a`.
 
 Out of scope: `test/`, `script/`, `lib/` (vendored OpenZeppelin `Math`).
 
