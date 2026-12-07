@@ -8,7 +8,7 @@ contract ANewOneToken {
     string public name;
     string public symbol;
     uint8 public constant decimals = 18;
-    uint256 public totalSupply;
+    uint256 public immutable totalSupply;
 
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
@@ -166,6 +166,13 @@ contract ANewOne {
     ///         evenly across the owners at the moment it accrues, so a later change to the owner
     ///         set never moves fees that were already earned.
     mapping(address => uint256) public ownerFees;
+    /// @notice The unwithdrawn balances of wallets the admin removed as owners. Removal stops a
+    ///         wallet earning from the next trade; what it had already earned stays its own and
+    ///         stays withdrawable, so neither a lost key nor a dust trade can block a removal.
+    uint256 public formerOwnerFees;
+    /// @notice An upper bound on the owner set: every trade splits its platform fee across all of
+    ///         them, so the set is kept small enough that a trade's gas stays bounded.
+    uint256 public constant MAX_OWNERS = 10;
     mapping(address => uint256) public creatorFees;
     /// @notice When the creator's current unclaimed pot started accruing (set when pot goes 0 -> >0).
     mapping(address => uint256) public creatorFeeSince;
@@ -307,11 +314,6 @@ contract ANewOne {
         unlocked = 0;
         _;
         unlocked = 1;
-    }
-
-    modifier onlyOwner() {
-        require(isOwner[msg.sender], "owner");
-        _;
     }
 
     modifier onlyAdmin() {
@@ -752,7 +754,9 @@ contract ANewOne {
     /// @notice Every owner's unclaimed fees added up — what the platform has earned and not
     ///         yet withdrawn. The money itself sits in the per-owner balances.
     function platformFees() public view returns (uint256 total) {
-        for (uint256 i = 0; i < owners.length; i++) total += ownerFees[owners[i]];
+        uint256 n = owners.length;
+        for (uint256 i = 0; i < n; i++) total += ownerFees[owners[i]];
+        total += formerOwnerFees;
     }
 
     function _splitFee(address creator, uint256 fee) internal {
@@ -809,11 +813,15 @@ contract ANewOne {
 
     /// @notice Withdraw your own share of the platform fees. An owner can send it wherever they
     ///         like, but can only ever send their own: there is no path from one owner's balance
-    ///         to another's, and none from an owner to the curve reserves.
-    function withdrawPlatformFees(address to) external nonReentrant onlyOwner {
+    ///         to another's, and none from an owner to the curve reserves. A wallet the admin has
+    ///         removed keeps what it earned while it was an owner and withdraws it here too; no
+    ///         other wallet ever holds a balance to withdraw.
+    function withdrawPlatformFees(address to) external nonReentrant {
+        require(to != address(0), "zero to");
         uint256 amount = ownerFees[msg.sender];
         require(amount > 0, "nothing");
         ownerFees[msg.sender] = 0;
+        if (!isOwner[msg.sender]) formerOwnerFees -= amount;
         (bool ok,) = to.call{value: amount}("");
         require(ok, "send");
         emit FeesClaimed(to, amount);
@@ -851,15 +859,16 @@ contract ANewOne {
     /// @notice Revoke an owner. Admin only. The last remaining owner cannot be removed.
     function removeOwner(address who) external onlyAdmin {
         require(isOwner[who], "not owner");
-        require(owners.length > 1, "last owner");
-        // Removal must not orphan money. A departing owner's balance is theirs and nobody else
-        // can move it, so it has to be withdrawn before the owner set shrinks, or it would sit
-        // in the contract outside every accounting view.
-        require(ownerFees[who] == 0, "claim fees first");
+        uint256 n = owners.length;
+        require(n > 1, "last owner");
+        // Removal must not orphan money, and must not wait on the departing owner either: every
+        // trade credits each owner, so a balance of exactly zero can never be counted on. The
+        // departing owner's balance stays theirs, withdrawable, and counted in platformFees().
+        formerOwnerFees += ownerFees[who];
         isOwner[who] = false;
-        for (uint256 i = 0; i < owners.length; i++) {
+        for (uint256 i = 0; i < n; i++) {
             if (owners[i] == who) {
-                owners[i] = owners[owners.length - 1];
+                owners[i] = owners[n - 1];
                 owners.pop();
                 break;
             }
@@ -868,6 +877,9 @@ contract ANewOne {
     }
 
     function _addOwner(address newOwner) internal {
+        require(owners.length < MAX_OWNERS, "too many owners");
+        // a returning owner's unwithdrawn balance moves back from the former owners' total
+        formerOwnerFees -= ownerFees[newOwner];
         isOwner[newOwner] = true;
         owners.push(newOwner);
         emit OwnerAdded(newOwner);
@@ -885,11 +897,14 @@ contract ANewOne {
 
     /// @notice Price in USDC-wei per whole token (1e18 units), scaled by 1e18.
     function priceWad(address token) external view returns (uint256) {
-        return _priceWad(info[token]);
+        TokenInfo storage t = info[token];
+        require(t.creator != address(0), "unknown token");
+        return _priceWad(t);
     }
 
     function quoteBuy(address token, uint256 usdcIn) external view returns (uint256 tokensOut) {
         TokenInfo storage t = info[token];
+        require(t.creator != address(0), "unknown token");
         // a quote for a curve that no longer trades would be a price nobody can get
         require(_curveOpen(token, t), "graduated");
         uint256 usdcAfterFee = usdcIn - (usdcIn * FEE_BPS) / 10_000;
@@ -899,6 +914,7 @@ contract ANewOne {
 
     function quoteSell(address token, uint256 tokenAmount) external view returns (uint256 usdcOut) {
         TokenInfo storage t = info[token];
+        require(t.creator != address(0), "unknown token");
         require(_curveOpen(token, t), "graduated");
         uint256 k = t.vUsdc * t.tReserve;
         uint256 gross = t.vUsdc - _ceilDiv(k, t.tReserve + tokenAmount);

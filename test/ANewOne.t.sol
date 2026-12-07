@@ -404,27 +404,32 @@ contract ANewOneTest is Test {
         arcade.withdrawPlatformFees(bob);
     }
 
-    /// Removal must not strand money: only the owner themselves can move their balance.
-    function test_removeOwnerRequiresEmptyBalance() public {
+    /// Removal must not strand money: the departing owner keeps their balance and only they can
+    /// move it, but removal no longer waits for it to reach zero (F-01).
+    function test_removeOwnerKeepsBalanceWithdrawable() public {
         address token = _create();
         vm.roll(block.number + 21);
         arcade.addOwner(bob);
         vm.prank(alice);
         arcade.buy{value: 1_000e18}(token, 0);
-        assertGt(arcade.ownerFees(bob), 0);
+        uint256 bobs = arcade.ownerFees(bob);
+        assertGt(bobs, 0);
+        uint256 total = arcade.platformFees();
 
-        vm.expectRevert(bytes("claim fees first"));
-        arcade.removeOwner(bob);
-
-        vm.prank(bob);
-        arcade.withdrawPlatformFees(bob);
         arcade.removeOwner(bob);
         assertFalse(arcade.isOwner(bob));
+        assertEq(arcade.platformFees(), total, "removal moved no money");
+
+        uint256 before = bob.balance;
+        vm.prank(bob);
+        arcade.withdrawPlatformFees(bob);
+        assertEq(bob.balance - before, bobs);
+        assertEq(arcade.formerOwnerFees(), 0);
     }
 
     function test_nonOwnerCannotWithdrawOrAdmin() public {
         vm.prank(alice);
-        vm.expectRevert("owner");
+        vm.expectRevert("nothing");
         arcade.withdrawPlatformFees(alice);
         vm.prank(alice);
         vm.expectRevert("admin");
@@ -451,8 +456,9 @@ contract ANewOneTest is Test {
         assertFalse(arcade.isOwner(bob));
         assertEq(arcade.ownersCount(), 2);
 
+        // removed with nothing earned, so nothing to withdraw
         vm.prank(bob);
-        vm.expectRevert("owner");
+        vm.expectRevert("nothing");
         arcade.withdrawPlatformFees(bob);
     }
 
