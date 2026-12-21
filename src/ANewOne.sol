@@ -120,6 +120,20 @@ interface INonfungiblePositionManager {
         payable
         returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
     function collect(CollectParams calldata params) external payable returns (uint256 amount0, uint256 amount1);
+
+    struct IncreaseLiquidityParams {
+        uint256 tokenId;
+        uint256 amount0Desired;
+        uint256 amount1Desired;
+        uint256 amount0Min;
+        uint256 amount1Min;
+        uint256 deadline;
+    }
+
+    function increaseLiquidity(IncreaseLiquidityParams calldata params)
+        external
+        payable
+        returns (uint128 liquidity, uint256 amount0, uint256 amount1);
 }
 
 /// @title ANewOne — meme token launchpad with a bonding curve, native-USDC denominated (Arc L1).
@@ -264,9 +278,14 @@ contract ANewOne {
         address token;
         address pool;
         bool tokenIsZero;
+        uint160 target; // the curve's price as a pool sqrtPriceX96, set when the pool is opened
         uint256 amount0;
         uint256 amount1;
         uint256 tokensBurned;
+        uint256 id; // the position the migration minted
+        uint128 liquidity; // its liquidity, including what leftovers added
+        uint256 tokensToPool; // what went into the position, both steps together
+        uint256 usdcToPool; // ERC-20 units
     }
 
     event TokenCreated(
@@ -530,19 +549,18 @@ contract ANewOne {
 
         Move memory m = _plan(token, t);
         _openPool(m);
-        (uint256 id, uint128 liquidity, uint256 used0, uint256 used1) = _mintFullRange(m);
-        positionOf[token] = id;
+        (uint256 used0, uint256 used1) = _mintFullRange(m);
+        positionOf[token] = m.id;
         _disposeLeftovers(m, used0, used1);
         if (m.tokensBurned > 0) require(ANewOneToken(token).transfer(BURN, m.tokensBurned), "burn");
 
+        // Every step after the correction swap is checked again here, not only that swap: the
+        // pool this migration leaves behind must sit within tolerance of the curve's price.
+        (uint160 finalPrice,,,,,,) = IUniswapV3Pool(m.pool).slot0();
+        require(_within(finalPrice, m.target), "pool price out of reach");
+
         emit Migrated(
-            token,
-            m.pool,
-            id,
-            m.tokenIsZero ? used0 : used1,
-            (m.tokenIsZero ? used1 : used0) * NATIVE_PER_USDC_UNIT,
-            liquidity,
-            m.tokensBurned
+            token, m.pool, m.id, m.tokensToPool, m.usdcToPool * NATIVE_PER_USDC_UNIT, m.liquidity, m.tokensBurned
         );
     }
 
@@ -619,6 +637,7 @@ contract ANewOne {
     function _openPool(Move memory m) internal {
         (address token0, address token1) = _pair(m);
         uint160 target = _sqrtPriceX96(m.amount0, m.amount1);
+        m.target = target;
         // creates the pool if there is none, and initialises it if somebody created it bare
         m.pool = positionManager.createAndInitializePoolIfNecessary(token0, token1, POOL_FEE, target);
         require(m.pool != address(0) && v3Factory.getPool(token0, token1, POOL_FEE) == m.pool, "pool");
@@ -644,16 +663,13 @@ contract ANewOne {
         require(_within(current, target), "pool price out of reach");
     }
 
-    function _mintFullRange(Move memory m)
-        internal
-        returns (uint256 id, uint128 liquidity, uint256 used0, uint256 used1)
-    {
+    function _mintFullRange(Move memory m) internal returns (uint256 used0, uint256 used1) {
         (address token0, address token1) = _pair(m);
         _approvePm(token0, m.amount0);
         _approvePm(token1, m.amount1);
         // amount0Min / amount1Min stay zero: the price was set or checked earlier in this same
         // transaction, and nothing outside it can move the pool in between
-        (id, liquidity, used0, used1) = positionManager.mint(
+        (m.id, m.liquidity, used0, used1) = positionManager.mint(
             INonfungiblePositionManager.MintParams({
                 token0: token0,
                 token1: token1,
@@ -670,26 +686,90 @@ contract ANewOne {
         );
         _approvePm(token0, 0);
         _approvePm(token1, 0);
+        (m.tokensToPool, m.usdcToPool) = m.tokenIsZero ? (used0, used1) : (used1, used0);
     }
 
     /// @dev Whatever the full-range mint could not use: a few wei normally, more only when a
     ///      correction left the two sides out of balance. Leftover tokens are burned. Leftover
-    ///      USDC belongs to the holders, not to us, so it buys the token in the pool that just
-    ///      opened and that is burned too. Under BUYBACK_MIN it is dust and goes to fees.
+    ///      USDC belongs to the holders, not to us, so it stays in the pool, in two steps that
+    ///      never move the price away from the curve's:
+    ///      1. It buys the token back up to the curve's price, and no further. Before the Olympix
+    ///         scan this buy had no price limit, and a hostile pool could have it push the price
+    ///         well past the tolerance (BugPoCer 5.1.4).
+    ///      2. What is left after that is added to this migration's position, paired with unsold
+    ///         tokens from the burn pile at the pool's current price, which a deposit does not move.
+    ///      Under BUYBACK_MIN it is dust and goes to fees, as before.
     function _disposeLeftovers(Move memory m, uint256 used0, uint256 used1) internal {
         m.tokensBurned += m.tokenIsZero ? m.amount0 - used0 : m.amount1 - used1;
         uint256 leftUsdc = m.tokenIsZero ? m.amount1 - used1 : m.amount0 - used0;
 
-        if (leftUsdc >= BUYBACK_MIN) {
-            bool zeroForOne = !m.tokenIsZero; // paying USDC, which is token0 whenever the token is not
-            (int256 d0, int256 d1) =
-                _swap(m.pool, zeroForOne, leftUsdc, zeroForOne ? MIN_SQRT_RATIO + 1 : MAX_SQRT_RATIO - 1);
-            int256 tokenDelta = m.tokenIsZero ? d0 : d1; // negative: tokens the pool paid out
-            int256 usdcDelta = m.tokenIsZero ? d1 : d0; // positive: USDC the pool took
-            if (tokenDelta < 0) m.tokensBurned += uint256(-tokenDelta);
-            leftUsdc -= uint256(usdcDelta);
-        }
+        if (leftUsdc >= BUYBACK_MIN) leftUsdc = _buyBackToTarget(m, leftUsdc);
+        if (leftUsdc >= BUYBACK_MIN) leftUsdc = _addToPosition(m, leftUsdc);
         if (leftUsdc > 0) _creditPlatform(leftUsdc * NATIVE_PER_USDC_UNIT);
+    }
+
+    /// @dev Pays USDC for the token, stopping at the curve's price. A no-op when the pool already
+    ///      sits at or past it in that direction. Returns the USDC not spent.
+    function _buyBackToTarget(Move memory m, uint256 leftUsdc) internal returns (uint256) {
+        bool zeroForOne = !m.tokenIsZero; // paying USDC, which is token0 whenever the token is not
+        (uint160 current,,,,,,) = IUniswapV3Pool(m.pool).slot0();
+        // buying token1 with token0 lowers sqrtPrice, buying token0 with token1 raises it
+        if (zeroForOne ? current <= m.target : current >= m.target) return leftUsdc;
+        (int256 d0, int256 d1) = _swap(m.pool, zeroForOne, leftUsdc, m.target);
+        int256 tokenDelta = m.tokenIsZero ? d0 : d1; // negative: tokens the pool paid out
+        int256 usdcDelta = m.tokenIsZero ? d1 : d0; // positive: USDC the pool took
+        if (tokenDelta < 0) m.tokensBurned += uint256(-tokenDelta);
+        return leftUsdc - uint256(usdcDelta);
+    }
+
+    /// @dev Deposits the USDC into the migration's position with as many burn-pile tokens as the
+    ///      pool's current price pairs it with. Returns the USDC the position did not take.
+    function _addToPosition(Move memory m, uint256 leftUsdc) internal returns (uint256) {
+        uint256 want = _tokensPairing(m, leftUsdc);
+        if (want > m.tokensBurned) want = m.tokensBurned;
+        if (want == 0) return leftUsdc;
+
+        (uint256 a0, uint256 a1) = m.tokenIsZero ? (want, leftUsdc) : (leftUsdc, want);
+        (uint128 added, uint256 used0, uint256 used1) = _increase(m, a0, a1);
+        (uint256 tokensUsed, uint256 usdcUsed) = m.tokenIsZero ? (used0, used1) : (used1, used0);
+        m.liquidity += added;
+        m.tokensBurned -= tokensUsed;
+        m.tokensToPool += tokensUsed;
+        m.usdcToPool += usdcUsed;
+        return leftUsdc - usdcUsed;
+    }
+
+    /// @dev Token wei that `usdcUnits` pairs with at the pool's current price, plus 1% headroom:
+    ///      a full-range deposit takes the two sides in the price's ratio, and the position
+    ///      manager takes only what pairs, so the headroom stays in the burn pile.
+    function _tokensPairing(Move memory m, uint256 usdcUnits) internal view returns (uint256 want) {
+        (uint160 sp,,,,,,) = IUniswapV3Pool(m.pool).slot0();
+        uint256 q96 = 1 << 96;
+        want = m.tokenIsZero
+            ? Math.mulDiv(Math.mulDiv(usdcUnits, q96, sp), q96, sp)
+            : Math.mulDiv(Math.mulDiv(usdcUnits, sp, q96), sp, q96);
+        want += want / 100 + 1;
+    }
+
+    function _increase(Move memory m, uint256 a0, uint256 a1)
+        internal
+        returns (uint128 added, uint256 used0, uint256 used1)
+    {
+        (address token0, address token1) = _pair(m);
+        _approvePm(token0, a0);
+        _approvePm(token1, a1);
+        (added, used0, used1) = positionManager.increaseLiquidity(
+            INonfungiblePositionManager.IncreaseLiquidityParams({
+                tokenId: m.id,
+                amount0Desired: a0,
+                amount1Desired: a1,
+                amount0Min: 0,
+                amount1Min: 0,
+                deadline: block.timestamp
+            })
+        );
+        _approvePm(token0, 0);
+        _approvePm(token1, 0);
     }
 
     /// @dev A swap this contract pays for in uniswapV3SwapCallback.

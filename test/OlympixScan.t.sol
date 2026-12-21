@@ -82,6 +82,38 @@ contract OlympixScanMigrationTest is UniV3Fixture {
 
     // ------------------------------------------------------------------ O-514
 
+    /// Section 5.1.4: the leftover buyback must not carry the pool past the tolerance the
+    /// correction swap was held to. Before the fix the report's case (2x price, liquidity a few
+    /// percent of ours) opened the pool about 12% over the curve.
+    function testFuzz_O514_poolOpensWithinTolerance(bool low, uint256 buySeed, uint256 priceSeed) public {
+        address token = low ? tLow : tHigh;
+        uint256 buyUsdc = bound(buySeed, 10e18, 400e18);
+        uint256 priceX100 = bound(priceSeed, 110, 300);
+        address pool = _hostileAbove(token, buyUsdc, priceX100);
+        uint256 price = arcade.priceWad(token);
+        uint256 feesBefore = arcade.platformFees();
+
+        vm.prank(bob);
+        try arcade.migrate(token) {
+            // within the 0.5% sqrt band, i.e. about 1% on the price, either way
+            assertApproxEqRel(_poolPriceWad(pool, token), price, 0.0101e18, "pool opened at the curve's price");
+            assertLt(arcade.platformFees() - feesBefore, 1e16 + 1e12, "leftover USDC went into the pool, not to fees");
+            _assertBooks();
+        } catch (bytes memory reason) {
+            // too deep to pull back within budget: refused, as documented (5.1.2 / F-07)
+            assertEq(keccak256(reason), keccak256(abi.encodeWithSignature("Error(string)", "pool price out of reach")));
+            assertFalse(arcade.migrated(token));
+        }
+    }
+
+    function test_O514_reportCase_token0() public {
+        _reportCase(tLow);
+    }
+
+    function test_O514_reportCase_token1() public {
+        _reportCase(tHigh);
+    }
+
     function _reportCase(address token) internal {
         address pool = _hostileAbove(token, 10e18, 200);
         uint256 price = arcade.priceWad(token);
