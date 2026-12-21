@@ -572,7 +572,10 @@ contract ANewOne {
     }
 
     /// @dev Only so a position manager that mints with _safeMint could still hand over the NFT.
-    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+    ///      Nothing else is accepted: this contract can never move an NFT out again, so any
+    ///      other one sent with safeTransferFrom would be lost for good. It is refused instead.
+    function onERC721Received(address, address, uint256, bytes calldata) external view returns (bytes4) {
+        require(msg.sender == address(positionManager) && msg.sender != address(0), "nft");
         return 0x150b7a02;
     }
 
