@@ -208,11 +208,11 @@ contract ANewOneTest is Test {
         arcade.buy{value: 100e18}(token, 0);
         uint256 t0 = arcade.creatorFeeSince(creator);
 
-        // new fees into a non-empty pot do NOT reset the deadline
+        // every new fee restarts the window, even into a non-empty pot (Olympix scan 5.1.3)
         vm.warp(block.timestamp + 3 days);
         vm.prank(alice);
         arcade.buy{value: 100e18}(token, 0);
-        assertEq(arcade.creatorFeeSince(creator), t0);
+        assertEq(arcade.creatorFeeSince(creator), t0 + 3 days);
 
         // claiming in time pays out and empties the pot
         vm.prank(creator);

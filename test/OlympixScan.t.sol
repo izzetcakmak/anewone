@@ -149,6 +149,51 @@ contract OlympixScanTest is Test {
 
     // ------------------------------------------------------------------ O-513
 
+    /// Section 5.1.3: fees earned a day ago are not swept with a pot whose first fee is a week old.
+    function test_O513_freshFeesKeepThePotAlive() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0); // creator pot starts: 5 USDC
+        vm.warp(block.timestamp + 6 days);
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0); // 5 more, a day before the old deadline
+        vm.warp(block.timestamp + 2 days); // 8 days after the first fee, 2 after the last
+
+        assertFalse(arcade.creatorFeeExpired(creator));
+        vm.expectRevert("not expired");
+        arcade.sweepExpired(creator);
+
+        uint256 before = creator.balance;
+        vm.prank(creator);
+        arcade.claimCreatorFees();
+        assertEq(creator.balance - before, 10e18, "the whole pot is paid");
+    }
+
+    function test_O513_aPotLeftAWeekAfterItsLastFeeStillExpires() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0);
+        vm.warp(block.timestamp + arcade.CLAIM_WINDOW() + 1);
+        assertTrue(arcade.creatorFeeExpired(creator));
+        uint256 plat = arcade.platformFees();
+        arcade.sweepExpired(creator);
+        assertEq(arcade.platformFees(), plat + 5e18);
+        assertEq(arcade.creatorFees(creator), 0);
+    }
+
+    function test_O513_deadlineMovesWithEachFee() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0);
+        uint256 first = arcade.creatorFeeDeadline(creator);
+        vm.warp(block.timestamp + 3 days);
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0);
+        assertEq(arcade.creatorFeeDeadline(creator), first + 3 days);
+    }
+
+    // ------------------------------------------------------------------ O-522 (no Uniswap)
+
     function test_O522_noNftAcceptedWithoutUniswap() public {
         vm.expectRevert(bytes("nft"));
         arcade.onERC721Received(address(this), address(this), 1, "");

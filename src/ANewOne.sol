@@ -148,8 +148,9 @@ contract ANewOne {
     ///         built without Uniswap graduation is only a badge and trading carries on.
     uint256 public immutable gradTarget;
 
-    /// @notice Creators must claim accrued fees within this window; afterwards the pot
-    ///         is sweepable into platform fees by anyone.
+    /// @notice A creator's pot expires once this long has passed with no new fee and no claim;
+    ///         it is then sweepable into platform fees by anyone. Every fee restarts the window,
+    ///         so a pot that is still earning never loses fees that are only days old.
     uint256 public constant CLAIM_WINDOW = 7 days;
 
     /// @notice The one wallet that governs the platform: it adds and removes owners, opens and
@@ -174,7 +175,7 @@ contract ANewOne {
     ///         them, so the set is kept small enough that a trade's gas stays bounded.
     uint256 public constant MAX_OWNERS = 10;
     mapping(address => uint256) public creatorFees;
-    /// @notice When the creator's current unclaimed pot started accruing (set when pot goes 0 -> >0).
+    /// @notice When the creator's unclaimed pot last received a fee: the clock CLAIM_WINDOW runs on.
     mapping(address => uint256) public creatorFeeSince;
 
     struct TokenInfo {
@@ -767,19 +768,21 @@ contract ANewOne {
         if (creatorCut > 0) {
             uint256 pot = creatorFees[creator];
             if (pot > 0 && block.timestamp > creatorFeeSince[creator] + CLAIM_WINDOW) {
-                // enforce expiry before adding fresh fees, so new earnings always
-                // start their own full 7-day window instead of inheriting a dead one
+                // a pot that went a whole window without a fee or a claim expired before this
+                // fee arrived: settle it first, so fresh earnings never join a dead pot
                 _creditPlatform(pot);
                 emit CreatorFeesExpired(creator, pot);
                 pot = 0;
             }
-            if (pot == 0) creatorFeeSince[creator] = block.timestamp;
+            // every fee restarts the window, so nothing a creator earned in the last 7 days can
+            // be swept along with older fees
+            creatorFeeSince[creator] = block.timestamp;
             creatorFees[creator] = pot + creatorCut;
         }
         _creditPlatform(fee - creatorCut);
     }
 
-    /// @notice True when the creator's pot sat unclaimed past the 7-day window.
+    /// @notice True when the creator's pot went 7 days with no new fee and no claim.
     function creatorFeeExpired(address creator) public view returns (bool) {
         return creatorFees[creator] > 0 && block.timestamp > creatorFeeSince[creator] + CLAIM_WINDOW;
     }
