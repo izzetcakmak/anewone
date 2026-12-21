@@ -280,7 +280,173 @@ contract OlympixScanTest is Test {
 
     // ------------------------------------------------------------------ events (mutation testing)
 
+    function test_events_launchAndTokenTransfer() public {
+        vm.recordLogs();
+        vm.prank(creator);
+        address token = arcade.createToken("Noah's Arc", "NOAH", "ipfs://noah", IMG);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        // the token's mint, then TokenCreated and TokenImage from the platform
+        assertEq(logs[0].emitter, token);
+        assertEq(logs[0].topics[0], Transfer.selector);
+        assertEq(address(uint160(uint256(logs[0].topics[2]))), address(arcade));
+        assertEq(abi.decode(logs[0].data, (uint256)), arcade.TOTAL_SUPPLY());
+        assertEq(logs[1].topics[0], TokenCreated.selector);
+        assertEq(address(uint160(uint256(logs[1].topics[1]))), token);
+        assertEq(address(uint160(uint256(logs[1].topics[2]))), creator);
+    }
+
+    function test_events_tradesAndGraduation() public {
+        address token = _launch();
+        uint256 q = arcade.quoteBuy(token, 100e18);
+        vm.expectEmit(true, true, true, false, address(arcade));
+        emit Trade(token, alice, true, 100e18, q, 0);
+        vm.prank(alice);
+        arcade.buy{value: 100e18}(token, 0);
+
+        vm.startPrank(alice);
+        ANewOneToken(token).approve(address(arcade), q);
+        uint256 out = arcade.quoteSell(token, q);
+        vm.expectEmit(true, true, true, false, address(arcade));
+        emit Trade(token, alice, false, out, q, 0);
+        arcade.sell(token, q, 0);
+        vm.stopPrank();
+
+        vm.expectEmit(true, false, false, false, address(arcade));
+        emit Graduated(token, 0);
+        vm.prank(bob);
+        arcade.buy{value: 6_000e18}(token, 0);
+    }
+
+    function test_events_tokenTransferAndApproval() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 100e18}(token, 0);
+        ANewOneToken t = ANewOneToken(token);
+
+        vm.expectEmit(true, true, false, true, token);
+        emit Transfer(alice, bob, 1e18);
+        vm.prank(alice);
+        t.transfer(bob, 1e18);
+
+        vm.expectEmit(true, true, false, true, token);
+        emit Approval(alice, bob, 5e18);
+        vm.prank(alice);
+        t.approve(bob, 5e18);
+
+        vm.prank(bob);
+        t.transferFrom(alice, bob, 2e18);
+        assertEq(t.allowance(alice, bob), 3e18, "a spend lowers the allowance");
+
+        vm.prank(alice);
+        t.approve(bob, type(uint256).max);
+        vm.prank(bob);
+        t.transferFrom(alice, bob, 1e18);
+        assertEq(t.allowance(alice, bob), type(uint256).max, "an infinite allowance stays infinite");
+        assertEq(t.decimals(), 18);
+    }
+
+    function test_events_feesAndOwners() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0);
+
+        vm.expectEmit(true, false, false, true, address(arcade));
+        emit FeesClaimed(creator, 5e18);
+        vm.prank(creator);
+        arcade.claimCreatorFees();
+
+        vm.expectEmit(true, false, false, true, address(arcade));
+        emit FeesClaimed(bob, 10e18);
+        arcade.withdrawPlatformFees(bob);
+
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0);
+        vm.warp(block.timestamp + 8 days);
+        vm.expectEmit(true, false, false, true, address(arcade));
+        emit CreatorFeesExpired(creator, 5e18);
+        arcade.sweepExpired(creator);
+
+        vm.expectEmit(true, false, false, false, address(arcade));
+        emit OwnerAdded(bob);
+        arcade.addOwner(bob);
+        vm.expectEmit(true, false, false, false, address(arcade));
+        emit OwnerRemoved(bob);
+        arcade.removeOwner(bob);
+    }
+
+    // ------------------------------------------------------------------ mutation gaps
+
     function _curve(address token) internal view returns (uint256 v, uint256 r, uint256 raised) {
         (,,, v, r, raised,) = arcade.info(token);
     }
+
+    /// A buy pays out exactly tReserve - ceil(k / (vUsdc + usdcIn)), worked out here on its own.
+    function test_mut_buyMatchesTheCurveFormula() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 777e18}(token, 0);
+        (uint256 v, uint256 r,) = _curve(token);
+        uint256 usdcIn = 333e18 - (333e18 * 150) / 10_000;
+        uint256 k = v * r;
+        uint256 expected = r - (k + (v + usdcIn) - 1) / (v + usdcIn);
+        assertEq(arcade.quoteBuy(token, 333e18), expected);
+        vm.prank(bob);
+        arcade.buy{value: 333e18}(token, 0);
+        assertEq(ANewOneToken(token).balanceOf(bob), expected);
+    }
+
+    /// quoteSell is the exact amount a sell pays, and the curve formula on its own.
+    function test_mut_quoteSellMatchesSell() public {
+        address token = _launch();
+        vm.prank(alice);
+        arcade.buy{value: 2_000e18}(token, 0);
+        uint256 amount = ANewOneToken(token).balanceOf(alice) / 3;
+        (uint256 v, uint256 r, uint256 raised) = _curve(token);
+        uint256 k = v * r;
+        uint256 gross = v - (k + (r + amount) - 1) / (r + amount);
+        if (gross > raised) gross = raised;
+        uint256 expected = gross - (gross * 150) / 10_000;
+
+        uint256 q = arcade.quoteSell(token, amount);
+        assertEq(q, expected);
+        uint256 before = alice.balance;
+        vm.startPrank(alice);
+        ANewOneToken(token).approve(address(arcade), amount);
+        arcade.sell(token, amount, q);
+        vm.stopPrank();
+        assertEq(alice.balance - before, q);
+    }
+
+    function test_mut_progressBps() public {
+        address token = _launch();
+        assertEq(arcade.progressBps(token), 0);
+        vm.prank(alice);
+        arcade.buy{value: 1_000e18}(token, 0);
+        (,, uint256 raised) = _curve(token);
+        assertEq(arcade.progressBps(token), (raised * 10_000) / GRAD);
+        assertEq(arcade.progressBps(token), 1970); // 985 USDC of 5,000
+        vm.prank(alice);
+        arcade.buy{value: 6_000e18}(token, 0);
+        assertEq(arcade.progressBps(token), 10_000);
+    }
+
+    /// The wei a split across owners leaves over goes to the first owner, so none is stranded.
+    function test_mut_platformSplitRemainderGoesToFirstOwner() public {
+        address token = _launch();
+        arcade.addOwner(alice);
+        arcade.addOwner(bob); // three owners
+        uint256 value = 1_000e18 + 100; // platform cut 10e18 + 1 wei: not divisible by 3
+        vm.prank(alice);
+        arcade.buy{value: value}(token, 0);
+        uint256 cut = (value * 150) / 10_000;
+        cut -= (cut * 50) / 150;
+        uint256 each = cut / 3;
+        assertEq(arcade.ownerFees(arcade.owners(1)), each);
+        assertEq(arcade.ownerFees(arcade.owners(2)), each);
+        assertEq(arcade.ownerFees(arcade.owners(0)), cut - 2 * each);
+        assertGt(cut - 3 * each, 0, "the case has a remainder");
+        assertEq(arcade.platformFees(), cut);
+    }
+
+    receive() external payable {}
 }
