@@ -7,6 +7,9 @@ script = "script"
 solc_version = "0.8.24"
 optimizer = true
 optimizer_runs = 200
+# The Olympix scan fixes took ANewOne past the 24,576-byte runtime limit (EIP-170), which Arc
+# enforces too; the IR pipeline brings it back to about 23,750 bytes with no source change.
+via_ir = true
 # only what src/ imports, vendored: see lib/openzeppelin-contracts/README.md
 remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
 # the migration tests deploy Uniswap's published v3 bytecode from here (PROVENANCE.md)

@@ -234,8 +234,10 @@ contract ANewOneTest is Test {
         arcade.buy{value: 1_000e18}(token, 0); // pot: 5 USDC
         uint256 platBefore = arcade.platformFees();
 
-        // pot expires unclaimed; token keeps trading
-        vm.warp(block.timestamp + 7 days + 1);
+        // pot expires unclaimed; token keeps trading. vm.getBlockTimestamp, not block.timestamp:
+        // under via_ir the compiler may treat block.timestamp as fixed for the whole test
+        // function and not see vm.warp.
+        vm.warp(vm.getBlockTimestamp() + 7 days + 1);
         vm.prank(alice);
         arcade.buy{value: 1_000e18}(token, 0); // fresh 5 USDC cut
 
@@ -243,7 +245,7 @@ contract ANewOneTest is Test {
         assertEq(arcade.creatorFees(creator), 5e18);
         assertEq(arcade.platformFees(), platBefore + 5e18 + 10e18); // expired pot + the new platform cut
         assertFalse(arcade.creatorFeeExpired(creator));
-        assertEq(arcade.creatorFeeDeadline(creator), block.timestamp + 7 days);
+        assertEq(arcade.creatorFeeDeadline(creator), vm.getBlockTimestamp() + 7 days);
 
         // creator can claim the fresh pot in full
         uint256 balBefore = creator.balance;
