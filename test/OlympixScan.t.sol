@@ -93,6 +93,53 @@ contract OlympixScanMigrationTest is UniV3Fixture {
 
     // ------------------------------------------------------------------ O-511
 
+    function test_O511_anyoneReopensAfterPublicDelay() public {
+        arcade.setMigrationsOpen(false);
+        _graduate(tLow);
+        vm.warp(block.timestamp + arcade.REOPEN_DELAY());
+        vm.prank(bob);
+        vm.expectRevert("too early");
+        arcade.reopenCurve(tLow);
+
+        vm.warp(block.timestamp + arcade.PUBLIC_REOPEN_DELAY());
+        vm.prank(bob);
+        arcade.reopenCurve(tLow);
+        assertTrue(arcade.curveReopened(tLow));
+
+        // holders can sell again with no admin anywhere in the path
+        uint256 bal = ANewOneToken(tLow).balanceOf(alice);
+        vm.startPrank(alice);
+        ANewOneToken(tLow).approve(address(arcade), bal / 2);
+        arcade.sell(tLow, bal / 2, 0);
+        vm.stopPrank();
+        _assertBooks();
+    }
+
+    function test_O511_adminStillReopensAfterAnHour() public {
+        _graduate(tHigh);
+        vm.warp(block.timestamp + arcade.REOPEN_DELAY() - 1);
+        vm.expectRevert("too early");
+        arcade.reopenCurve(tHigh);
+        vm.warp(block.timestamp + 1);
+        arcade.reopenCurve(tHigh);
+        assertTrue(arcade.curveReopened(tHigh));
+    }
+
+    function test_O511_reopenedCurveStillMigrates() public {
+        _graduate(tLow);
+        vm.warp(block.timestamp + arcade.PUBLIC_REOPEN_DELAY() + arcade.REOPEN_DELAY());
+        vm.prank(bob);
+        arcade.reopenCurve(tLow);
+        vm.prank(bob);
+        arcade.migrate(tLow);
+        assertTrue(arcade.migrated(tLow));
+        vm.prank(bob);
+        vm.expectRevert("already migrated");
+        arcade.reopenCurve(tLow);
+    }
+
+    // ------------------------------------------------------------------ O-522
+
     function test_O522_positionNftIsAccepted() public {
         _graduate(tLow);
         vm.prank(bob);

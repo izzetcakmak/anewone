@@ -482,7 +482,9 @@ contract ANewOneTest is Test {
         arcade.removeOwner(bob);
         vm.expectRevert("admin");
         arcade.setMigrationsOpen(true);
-        vm.expectRevert("admin");
+        // reopenCurve is open to anyone after PUBLIC_REOPEN_DELAY (Olympix scan 5.1.1); this
+        // platform has no Uniswap, so its curves never close and there is nothing to reopen
+        vm.expectRevert("no dex");
         arcade.reopenCurve(token);
         uint256 before = bob.balance;
         arcade.withdrawPlatformFees(bob); // ...but its own share is its to take

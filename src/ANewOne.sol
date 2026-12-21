@@ -144,7 +144,8 @@ contract ANewOne {
     /// @notice Real USDC raised at which a token "graduates". The buy that crosses it goes
     ///         through; after it the curve is closed, and the coin waits for migrate() to move
     ///         it into Uniswap v3, where trading resumes. If that move cannot happen, the admin may
-    ///         reopen the curve from REOPEN_DELAY after graduation (reopenCurve). On a platform
+    ///         reopen the curve from REOPEN_DELAY after graduation and anybody from
+    ///         PUBLIC_REOPEN_DELAY (reopenCurve). On a platform
     ///         built without Uniswap graduation is only a badge and trading carries on.
     uint256 public immutable gradTarget;
 
@@ -242,11 +243,15 @@ contract ANewOne {
     mapping(address => uint256) public positionOf;
     /// @notice When each coin graduated (block timestamp): the clock REOPEN_DELAY runs on.
     mapping(address => uint64) public graduatedAt;
-    /// @notice Graduated coins an owner put back on their curve because their move into Uniswap
-    ///         could not happen yet. Such a curve trades as before until migrate() succeeds.
+    /// @notice Graduated coins put back on their curve because their move into Uniswap could not
+    ///         happen yet. Such a curve trades as before until migrate() succeeds.
     mapping(address => bool) public curveReopened;
-    /// @notice How long a graduated coin's curve stays closed before an owner may reopen it.
+    /// @notice How long a graduated coin's curve stays closed before the admin may reopen it.
     uint256 public constant REOPEN_DELAY = 1 hours;
+    /// @notice How long it stays closed before anybody may reopen it. Holders' way out of a
+    ///         graduated coin must not depend on one key being alive: if the admin is gone and
+    ///         the coin has not moved into Uniswap by then, any wallet can put it back on its curve.
+    uint256 public constant PUBLIC_REOPEN_DELAY = 7 days;
 
     uint256 private unlocked = 1;
     /// @dev The one pool migrate() is trading against right now. The swap callback pays that
@@ -481,18 +486,20 @@ contract ANewOne {
         emit MigrationsSet(open);
     }
 
-    /// @notice The admin's way out for a graduated coin whose move into Uniswap cannot happen:
-    ///         Uniswap not live yet, or something blocking its pool. From REOPEN_DELAY after
-    ///         graduation the admin may put the coin back on its curve, which then trades exactly
-    ///         as before graduation until migrate() succeeds and closes it for good. Reopening
-    ///         moves no funds and changes no price.
-    function reopenCurve(address token) external onlyAdmin {
+    /// @notice The way out for a graduated coin whose move into Uniswap cannot happen: Uniswap
+    ///         not live yet, migrations closed, or something blocking its pool. From REOPEN_DELAY
+    ///         after graduation the admin may put the coin back on its curve, and from
+    ///         PUBLIC_REOPEN_DELAY anybody may, so an absent admin cannot freeze holders. The curve
+    ///         then trades exactly as before graduation until migrate() succeeds and closes it for
+    ///         good. Reopening moves no funds and changes no price.
+    function reopenCurve(address token) external {
         TokenInfo storage t = info[token];
         require(address(v3Factory) != address(0), "no dex"); // without Uniswap it never closed
         require(t.graduated, "not graduated");
         require(!migrated[token], "already migrated");
         require(!curveReopened[token], "already open");
-        require(block.timestamp >= graduatedAt[token] + REOPEN_DELAY, "too early");
+        uint256 delay = msg.sender == admin ? REOPEN_DELAY : PUBLIC_REOPEN_DELAY;
+        require(block.timestamp >= graduatedAt[token] + delay, "too early");
         curveReopened[token] = true;
         emit CurveReopened(token);
     }
@@ -936,8 +943,9 @@ contract ANewOne {
     }
 
     /// @dev A curve trades until it graduates. On a platform built with Uniswap v3 it then closes:
-    ///      its reserve waits for migrate(), and trading resumes in the pool. An owner may put it
-    ///      back on the curve after REOPEN_DELAY if the move cannot happen, until it does. Without
+    ///      its reserve waits for migrate(), and trading resumes in the pool. The admin may put it
+    ///      back on the curve after REOPEN_DELAY if the move cannot happen, anybody after
+    ///      PUBLIC_REOPEN_DELAY, and it trades there until the move happens. Without
     ///      Uniswap there is nowhere to move to, so graduation stays a badge.
     function _curveOpen(address token, TokenInfo storage t) internal view returns (bool) {
         if (!t.graduated || address(v3Factory) == address(0)) return true;

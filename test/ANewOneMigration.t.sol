@@ -344,8 +344,9 @@ contract ANewOneMigrationTest is UniV3Fixture {
         vm.expectRevert("too early");
         arcade.reopenCurve(tLow);
         vm.warp(block.timestamp + 1);
+        // anybody else waits PUBLIC_REOPEN_DELAY, the admin only REOPEN_DELAY (Olympix scan 5.1.1)
         vm.prank(mallory);
-        vm.expectRevert("admin");
+        vm.expectRevert("too early");
         arcade.reopenCurve(tLow);
 
         arcade.reopenCurve(tLow);
