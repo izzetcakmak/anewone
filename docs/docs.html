@@ -441,7 +441,7 @@
   <p>Live on Arc mainnet since 16 September 2026. The testnet build stays up for trying the platform without real money.</p>
   <div class="tw"><table>
     <tr><th>Network</th><th>Contract</th><th>Address</th></tr>
-    <tr><td>Arc Mainnet</td><td>Platform</td><td class="mono"><span class="ad"><a href="https://explorer.arc.io/address/0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5" target="_blank" rel="noopener">0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5</a></span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
+    <tr id="a-main"><td>Arc Mainnet</td><td>Platform</td><td class="mono"><span class="ad"><a href="https://explorer.arc.io/address/0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5" target="_blank" rel="noopener">0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5</a></span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
     <tr><td>Arc Mainnet</td><td>$NOAH (first token)</td><td class="mono"><span class="ad"><a href="https://explorer.arc.io/address/0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128" target="_blank" rel="noopener">0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128</a></span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
     <tr><td>Arc Testnet</td><td>Platform</td><td class="mono"><span class="ad" id="a-platform">see anewone.xyz</span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
     <tr><td>Arc Testnet</td><td>$NOAH (first token)</td><td class="mono"><span class="ad" id="a-noah">see anewone.xyz</span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
@@ -464,6 +464,21 @@
     var c = window.ANEWONE_CONFIG.testnet;
     if (c.platform) document.getElementById("a-platform").textContent = c.platform;
     if (c.noah) document.getElementById("a-noah").textContent = c.noah;
+  } catch (e) {}
+  // The mainnet platform row, repeated for every earlier platform: their coins still trade there.
+  try {
+    var m = window.ANEWONE_CONFIG.mainnet, row = document.getElementById("a-main"), old = m.legacyPlatforms || [];
+    var fill = function (tr, label, a) {
+      tr.cells[1].textContent = label;
+      var link = tr.querySelector(".ad a");
+      link.textContent = a; link.href = link.href.replace(/0x[0-9a-fA-F]{40}/, a);
+    };
+    old.forEach(function (a) {
+      var tr = row.cloneNode(true); tr.removeAttribute("id");
+      fill(tr, "Platform (earlier version, its coins still trade here)", a);
+      row.parentNode.insertBefore(tr, row.nextSibling.nextSibling);
+    });
+    if (old.length) fill(row, "Platform (new coins launch here)", m.platform);
   } catch (e) {}
 </script>
 <script>
