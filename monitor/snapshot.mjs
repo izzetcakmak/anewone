@@ -27,10 +27,10 @@ const OUT_FILE = path.join(OUT_DIR, "snapshot.json");
 // them: one endpoint alone throttled the historical scan down to ~25 calls/min,
 // which left the leaderboard stale for weeks. Rotating also gives free failover.
 let RPCS = [
-  "https://rpc.testnet.arc.network",
-  "https://rpc.quicknode.testnet.arc.network",
-  "https://rpc.blockdaemon.testnet.arc.network",
-  "https://rpc.drpc.testnet.arc.network",
+  "https://rpc.testnet.arc.io",
+  "https://rpc.quicknode.testnet.arc.io",
+  "https://rpc.blockdaemon.testnet.arc.io",
+  "https://rpc.drpc.testnet.arc.io",
 ];
 /**
  * Point the shared pool at another chain. The Boarding Pass campaign is testnet and keeps

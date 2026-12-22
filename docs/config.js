@@ -32,7 +32,7 @@ window.ANEWONE_CONFIG = {
     live: true,
     chainId: 5042002,
     chainIdHex: "0x4cef52",
-    rpc: "https://rpc.testnet.arc.network",
+    rpc: "https://rpc.testnet.arc.io",
     // Read RPCs (prices/balances/feed), tried in order via a FallbackProvider: keyed QuickNode
     // first (domain-locked to anewone.xyz, high limits), public RPC as fallback. `rpc` above
     // stays PUBLIC on purpose — wallet/Web3Auth submit txs outside this origin and the
@@ -52,9 +52,9 @@ window.ANEWONE_CONFIG = {
     // (www., a *.vercel.app preview, localhost) it 401s every call, so it is
     // dropped from the pool instead of burning the retry budget on a certain failure.
     rpcs: [
-      "https://rpc.drpc.testnet.arc.network",
-      "https://rpc.blockdaemon.testnet.arc.network",
-      "https://rpc.testnet.arc.network",
+      "https://rpc.drpc.testnet.arc.io",
+      "https://rpc.blockdaemon.testnet.arc.io",
+      "https://rpc.testnet.arc.io",
       {
         url: "https://chaotic-dimensional-dream.arc-testnet.quiknode.pro/6f85d01f85d8794bd8a1299852d1c16511efb267/",
         hosts: ["anewone.xyz"],
@@ -73,8 +73,8 @@ window.ANEWONE_CONFIG = {
     // supported on free plan", returned even for 1,000), and leading this list it
     // froze live trades for every visitor. It still serves eth_call in rpcs above.
     logRpcs: [
-      "https://rpc.testnet.arc.network",
-      "https://rpc.blockdaemon.testnet.arc.network",
+      "https://rpc.testnet.arc.io",
+      "https://rpc.blockdaemon.testnet.arc.io",
     ],
     explorer: "https://testnet.arcscan.app",
     platform: "0x99Bd23c2DD814055a4A2438912C6b4eD2Ae9Ebcf",

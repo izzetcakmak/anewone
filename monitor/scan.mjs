@@ -20,7 +20,7 @@ import { bridgeStep } from "./bridge.mjs";
 import { runSnapshot } from "./snapshot.mjs";
 import { runFloor, livePlatforms } from "./floor.mjs";
 
-const TESTNET_RPC = "https://rpc.testnet.arc.network";
+const TESTNET_RPC = "https://rpc.testnet.arc.io";
 // Leaderboard refresh cadence. Daily was too slow once the campaign was being
 // promoted ("every trade moves you up the board" has to be visibly true), and a
 // run that is still catching up re-runs on the next tick regardless.
