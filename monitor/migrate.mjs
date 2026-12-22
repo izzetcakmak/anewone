@@ -234,14 +234,18 @@ async function autoOpen(ctx, flag, save, st, who) {
 /**
  * One tick. Mutates ctx.state.migrate and persists it through ctx.saveState.
  * ctx: { env, state, saveState, log, notify(text), rpc, platform }
+ * The platform the scanner deployed keeps its progress in state.migrate, as it always has; any
+ * other one has its own under state.migrateAt[address], so their coin lists never mix.
  */
 export async function migrateStep(ctx) {
   const { env, state, saveState, log, notify, rpc, platform } = ctx;
   if (!rpc || !platform) return;
   const who = signer(env);
   if (!who.bad && (!who.key || !who.address)) return;
-  const st = (state.migrate ??= { addrs: [], cursor: 0, pending: [], done: {}, flags: {} });
-  const save = () => { state.migrate = st; saveState(state); };
+  const first = !state.platform || platform.toLowerCase() === String(state.platform).toLowerCase();
+  const fresh = () => ({ addrs: [], cursor: 0, pending: [], done: {}, flags: {} });
+  const st = first ? (state.migrate ??= fresh()) : ((state.migrateAt ??= {})[platform.toLowerCase()] ??= fresh());
+  const save = () => { saveState(state); };
   // a problem is told once, then at most every REMIND_MS while it lasts
   const flag = async (key, text) => {
     if (Date.now() - (st.flags[key] || 0) < REMIND_MS) return;
