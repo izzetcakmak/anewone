@@ -2175,37 +2175,48 @@ const readProvider = _readUrls.length > 1
       })),
       ARC_NET, { quorum: 1 })
   : mkProvider(_readUrls[0]);
-const platform = new ethers.Contract(CFG.platform, ABI, readProvider);
+// The contract cannot be upgraded, so a new version is a new address and the coins launched on
+// an earlier one stay there. The floor shows them all: config.js names the platform new coins
+// launch on (platform) and the earlier ones (legacyPlatforms), and every coin carries the
+// platform it lives on (inf.home), which is where its trades, fees and target are read.
+const PLATFORMS = [...new Set([...(CFG.legacyPlatforms || []), CFG.platform].map((a) => ethers.getAddress(a)))];
+const HOME = ethers.getAddress(CFG.platform); // new coins launch here
+const contracts = Object.fromEntries(PLATFORMS.map((a) => [a, new ethers.Contract(a, ABI, readProvider)]));
+const isPlatform = (a) => PLATFORMS.some((p) => p.toLowerCase() === String(a).toLowerCase());
+const seenOn = {}; // coin -> platform, known from a log or the lists before its info() is read
+const homeOf = (token) => tokenInfo[token]?.home || seenOn[token] || HOME;
+const platformOf = (token) => contracts[homeOf(token)];
+const platform = contracts[HOME];
 
-// Graduation into Uniswap v3 exists only on a platform built with it (the mainnet one); the
-// testnet platform predates it. Its bytecode is asked once for migrated(address)'s selector,
+// Graduation into Uniswap v3 exists only on a platform built with it; the first testnet
+// platform predates it. Each platform's bytecode is asked once for migrated(address)'s selector,
 // which tells the two apart without a call that reverts and then gets retried with backoff.
-let migrationOn = false;
+const canMigrate = {};               // platform -> built with Uniswap v3
+const canReopen = {};                // platform -> has curveReopened(address)
 const migratedSet = new Set();       // a move into Uniswap is final, so this only ever grows
-let reopenOn = false;
-const reopenedSet = new Set();       // graduated coins an owner put back on their curve
+const reopenedSet = new Set();       // graduated coins put back on their curve
 let migrationProbe = null;
 function detectMigration() {
   if (!migrationProbe) {
-    migrationProbe = rpc(() => readProvider.getCode(CFG.platform))
+    migrationProbe = Promise.all(PLATFORMS.map((p) => rpc(() => readProvider.getCode(p))
       .then((code) => {
         const c = String(code).toLowerCase();
-        reopenOn = c.includes("8812de84"); // curveReopened(address)
-        return (migrationOn = c.includes("4ba0a5ee")); // migrated(address)
+        canReopen[p] = c.includes("8812de84"); // curveReopened(address)
+        canMigrate[p] = c.includes("4ba0a5ee"); // migrated(address)
       })
-      .catch(() => false);
+      .catch(() => {})));
   }
   return migrationProbe;
 }
 // Only a graduated coin can have moved, so only those are asked.
 async function checkMigrated(addrs) {
-  if (!(await detectMigration())) return false;
+  await detectMigration();
   let changed = false;
   for (const a of addrs) {
-    if (migratedSet.has(a) || !tokenInfo[a]?.graduated) continue;
+    if (!canMigrate[homeOf(a)] || migratedSet.has(a) || !tokenInfo[a]?.graduated) continue;
     try {
-      if (await rpc(() => platform.migrated(a))) { migratedSet.add(a); changed = true; continue; }
-      if (reopenOn && !reopenedSet.has(a) && await rpc(() => platform.curveReopened(a))) {
+      if (await rpc(() => platformOf(a).migrated(a))) { migratedSet.add(a); changed = true; continue; }
+      if (canReopen[homeOf(a)] && !reopenedSet.has(a) && await rpc(() => platformOf(a).curveReopened(a))) {
         reopenedSet.add(a);
         changed = true;
       }
@@ -2213,30 +2224,36 @@ async function checkMigrated(addrs) {
   }
   return changed;
 }
-// Whether migrations are open yet. Uniswap may reach Arc after the platform does; until an
-// owner opens migrations a graduated coin keeps trading on its curve, and the panel says so.
-// Asked at most once a minute.
-let openCache = { at: 0, open: false };
-async function migrationsOpenNow() {
-  if (Date.now() - openCache.at > 60_000) {
-    try { openCache = { at: Date.now(), open: await rpc(() => platform.migrationsOpen()) }; } catch {}
+// Whether migrations are open yet on the coin's platform. Uniswap may reach Arc after the
+// platform does; until the admin opens migrations a graduated coin waits, and the panel says so.
+// Asked at most once a minute per platform.
+const openCache = {};
+async function migrationsOpenNow(token) {
+  const p = homeOf(token);
+  if (Date.now() - (openCache[p]?.at || 0) > 60_000) {
+    try { openCache[p] = { at: Date.now(), open: await rpc(() => contracts[p].migrationsOpen()) }; } catch {}
   }
-  return openCache.open;
+  return !!openCache[p]?.open;
 }
 // A curve that no longer takes trades: moved into Uniswap, or graduated and waiting to. Only on
 // a platform built with migration; on the testnet one graduation is just a badge.
 const curveClosed = (a) =>
-  migratedSet.has(a) || (migrationOn && !!tokenInfo[a]?.graduated && !reopenedSet.has(a));
-// The pool a migrated coin trades in, found the way anyone would: through the factory the
+  migratedSet.has(a) || (!!canMigrate[homeOf(a)] && !!tokenInfo[a]?.graduated && !reopenedSet.has(a));
+// The pool a migrated coin trades in, found the way anyone would: through the factory its
 // platform was deployed with, this coin against USDC in the 1% tier.
-let dex = null;
-async function poolOf(addr) {
-  if (!dex) {
-    const factory = await rpc(() => platform.v3Factory());
-    const usdc = await rpc(() => platform.usdc());
-    dex = { usdc, factory: new ethers.Contract(factory,
+const dexes = {};
+async function dexOf(addr) {
+  const p = homeOf(addr);
+  if (!dexes[p]) {
+    const factory = await rpc(() => contracts[p].v3Factory());
+    const usdc = await rpc(() => contracts[p].usdc());
+    dexes[p] = { usdc, factory: new ethers.Contract(factory,
       ["function getPool(address,address,uint24) view returns (address)"], readProvider) };
   }
+  return dexes[p];
+}
+async function poolOf(addr) {
+  const dex = await dexOf(addr);
   return rpc(() => dex.factory.getPool(addr, dex.usdc, 10000));
 }
 async function renderUniLinks(addr) {
@@ -2246,6 +2263,7 @@ async function renderUniLinks(addr) {
   try { pool = await poolOf(addr); } catch {}
   if (currentToken !== addr) return;
   const links = [];
+  const dex = dexes[homeOf(addr)];
   if (uni.swapUrl && dex) {
     const href = uni.swapUrl.replace("{token}", addr).replace("{usdc}", dex.usdc);
     links.push(`<a class="go" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Trade on Uniswap ↗</a>`);
@@ -2309,22 +2327,29 @@ function makeLogProvider(urls) {
 const logProvider = makeLogProvider(_logUrls);
 
 const BPS = 10_000n, WAD = 10n ** 18n;
-// Replaced by the platform's own FEE_BPS() / CREATOR_FEE_BPS() as soon as they are read
-// (feeReady). 100/50 is only the fallback for a platform that cannot be asked.
+// Replaced by the platforms' own FEE_BPS() / CREATOR_FEE_BPS() as soon as they are read
+// (feeReady). 100/50 is only the fallback for a platform that cannot be asked. FEE_BPS is what a
+// new coin will charge, the figure the page quotes; a coin's own trades use its platform's.
 let FEE_BPS = 100n, CREATOR_FEE_BPS = 50n;
+const feeBpsAt = {}; // platform -> its trade fee
+const feeOf = (home) => feeBpsAt[home] ?? FEE_BPS;
 // Trade.usdcAmount is trader-centric: on a buy it is what the wallet PAID (fee included),
 // on a sell what the wallet RECEIVED (fee already taken out). That is the right number for
 // the live feed and for PnL, but the two sides are not the same quantity, so summing them
 // as volume overstates buys by the fee and a price implied from u/t is off by the same.
 // This converts either side to the amount that actually moved through the curve.
-const curveSide = (u, isBuy) => (isBuy ? (u * (BPS - FEE_BPS)) / BPS : (u * BPS) / (BPS - FEE_BPS));
+const curveSide = (u, isBuy, token) => {
+  const net = BPS - feeOf(homeOf(token));
+  return isBuy ? (u * net) / BPS : (u * BPS) / net;
+};
 // The fee is read from the platform, not written here. Quotes, slippage limits and volume all
 // depend on it, and a hard-coded figure is silently wrong the moment the site points at a
 // platform built with a different one: the testnet platform charges 1%, mainnet 1.5%.
 const feeReady = (async () => {
   try {
-    const [f, c] = await Promise.all([platform.FEE_BPS(), platform.CREATOR_FEE_BPS()]);
-    FEE_BPS = BigInt(f); CREATOR_FEE_BPS = BigInt(c);
+    const [c, ...fees] = await Promise.all([platform.CREATOR_FEE_BPS(), ...PLATFORMS.map((p) => contracts[p].FEE_BPS())]);
+    PLATFORMS.forEach((p, i) => { feeBpsAt[p] = BigInt(fees[i]); });
+    FEE_BPS = feeBpsAt[HOME]; CREATOR_FEE_BPS = BigInt(c);
   } catch (e) { console.warn("fee read failed, assuming 1%", e); }
   renderFeeCopy();
 })();
@@ -2344,7 +2369,9 @@ function renderFeeCopy() {
   if (s) s.textContent = "Fee · " + creatorShareText() + " to creators";
 }
 let signer = null, userAddr = null, currentToken = null, isBuy = true;
-let gradTarget = null, loading = false;
+let gradTarget = null, loading = false; // gradTarget: the current platform's
+const gradAt = {};  // platform -> its graduation target
+const gradOf = (inf) => gradAt[inf.home] ?? gradTarget;
 const tokenMeta = {}; // addr -> {name, symbol} — immutable, fetched once
 const tokenInfo = {}; // addr -> latest curve state — refreshed each cycle
 
@@ -2559,7 +2586,10 @@ async function hydrateFromFloor() {
     d = await r.json();
   } catch { return false; }
   if (!d || d.schema !== STATS_SCHEMA) return false;
-  if (String(d.platform || "").toLowerCase() !== String(CFG.platform).toLowerCase()) return false;
+  // the file has to cover every platform this page shows; one from before a new platform was
+  // added would leave its coins out, so the page reads the chain until the next file lands
+  const covers = (d.platforms || [{ addr: d.platform }]).map((p) => String(p.addr || "").toLowerCase());
+  if (!PLATFORMS.every((p) => covers.includes(p.toLowerCase()))) return false;
 
   const cs = (a) => { try { return ethers.getAddress(a); } catch { return null; } };
   const rekey = (obj, fn) => Object.fromEntries(Object.entries(obj || {})
@@ -2570,7 +2600,9 @@ async function hydrateFromFloor() {
     const a = cs(t.addr);
     if (!a) continue;
     tokenMeta[a] = displayMeta(a, t.name, t.symbol);
-    tokenInfo[a] = normInfo({ ...t, creator: cs(t.creator) || t.creator });
+    const home = cs(t.platform || d.platform);
+    if (!contracts[home]) continue; // a platform this page does not show
+    tokenInfo[a] = normInfo({ ...t, creator: cs(t.creator) || t.creator }, home);
     addrs.push(a);
   }
   if (!addrs.length) return false;
@@ -2578,8 +2610,9 @@ async function hydrateFromFloor() {
   // without this the page cannot date a trade or tell whether its window spans
   // 24h, so ages and 24h volume both fall back to "…"
   if (!blockTimeSec && d.blockTimeSec > 0) blockTimeSec = d.blockTimeSec;
-  if (gradTarget === null && d.gradTarget) {
-    gradTarget = BigInt(d.gradTarget);
+  for (const p of d.platforms || []) if (cs(p.addr) && p.gradTarget) gradAt[cs(p.addr)] = BigInt(p.gradTarget);
+  if (gradTarget === null && (gradAt[HOME] || d.gradTarget)) {
+    gradTarget = gradAt[HOME] || BigInt(d.gradTarget);
     $("statGrad").textContent = fmt(gradTarget, 0) + " USDC";
   }
   $("statCount").textContent = String(addrs.length);
@@ -2665,8 +2698,8 @@ async function hydrateFromFloor() {
   // restarted that clock, so a coin launched since it was published stayed off the
   // floor for as long as people kept refreshing. One tokensCount() says whether the
   // file is behind the chain, and only then is there anything to go and find.
-  rpc(() => platform.tokensCount())
-    .then((n) => { if (Number(n) > addrs.length) discoverNow(); })
+  countCoins()
+    .then((counts) => { if (counts.reduce((x, y) => x + y, 0) > addrs.length) discoverNow(); })
     .catch(() => {});
   return true;
 }
@@ -2704,6 +2737,7 @@ function ingestLogs(logs, fromReceipt = false) {
   const ahead = statsIdx.ahead || (statsIdx.ahead = {});
   for (const lg of logs) {
     const token = topicAddr(lg.topics[1]);
+    if (!tokenInfo[token]) seenOn[token] = ethers.getAddress(lg.address);
     if (lg.topics[0] === TRADE_TOPIC) {
       const key = logKey(lg);
       if (ahead[key] !== undefined) continue; // the scan reached a trade the receipt already fed in
@@ -2732,7 +2766,7 @@ function ingestLogs(logs, fromReceipt = false) {
     dirtyTokens.add(token);
     if (tokenInfo[token]) tokenInfo[token].pxWad = priceWad;
     const a = statsIdx.agg[token] || (statsIdx.agg[token] = { volAll: 0n, trades: 0, lastBlock: 0 });
-    a.volAll += curveSide(usdc, isBuy); a.trades++;
+    a.volAll += curveSide(usdc, isBuy, token); a.trades++;
     if (lg.blockNumber > (a.lastBlock || 0)) a.lastBlock = lg.blockNumber;
     // per (token, trader): net tokens, USDC spent/received, and first-seen block.
     // This is what powers holder counts, PnL, sniper share and dev-dump detection.
@@ -2744,7 +2778,7 @@ function ingestLogs(logs, fromReceipt = false) {
     statsIdx.recent.push({ b: lg.blockNumber, tk: token, tr: trader, u: usdc, t: tokens, buy: isBuy });
     // price series for the chart — kept for the token's whole life, not just 24h
     const ser = statsIdx.series[token] || (statsIdx.series[token] = []);
-    ser.push({ b: lg.blockNumber, p: priceWad, u: curveSide(usdc, isBuy) });
+    ser.push({ b: lg.blockNumber, p: priceWad, u: curveSide(usdc, isBuy, token) });
   }
 }
 function rebuildStats() {
@@ -2775,11 +2809,11 @@ function rebuildStats() {
   // Price points from before the volume field existed carry none; the 24h trade list
   // knows the USDC of every trade in its window, so it fills those in for the chart.
   const volAt = {};
-  for (const r of statsIdx.recent) (volAt[r.tk] || (volAt[r.tk] = {}))[r.b] = ((volAt[r.tk] || {})[r.b] || 0n) + curveSide(r.u, r.buy);
+  for (const r of statsIdx.recent) (volAt[r.tk] || (volAt[r.tk] = {}))[r.b] = ((volAt[r.tk] || {})[r.b] || 0n) + curveSide(r.u, r.buy, r.tk);
   for (const [tk, arr] of Object.entries(statsIdx.series)) for (const x of arr) if (!x.u && volAt[tk] && volAt[tk][x.b]) x.u = volAt[tk][x.b];
   const vol24 = {}, traders24 = {};
   for (const r of statsIdx.recent) {
-    vol24[r.tk] = (vol24[r.tk] || 0n) + curveSide(r.u, r.buy);
+    vol24[r.tk] = (vol24[r.tk] || 0n) + curveSide(r.u, r.buy, r.tk);
     (traders24[r.tk] || (traders24[r.tk] = new Set())).add(r.tr);
   }
   for (const k of Object.keys(tradeStats)) delete tradeStats[k];
@@ -2876,7 +2910,7 @@ async function loadStats(earliestBlock, onTick) {
     // only when the whole pass finishes
     const scan = async (from, to) => {
       const logs = await rpc(() => logProvider.getLogs({
-        address: CFG.platform, topics: [[TRADE_TOPIC, COMMENT_TOPIC]], fromBlock: from, toBlock: to
+        address: PLATFORMS, topics: [[TRADE_TOPIC, COMMENT_TOPIC]], fromBlock: from, toBlock: to
       }), 4, "logs");
       ingestLogs(logs);
     };
@@ -2919,7 +2953,7 @@ async function loadStats(earliestBlock, onTick) {
 // ---- local curve math (mirrors ANewOne.sol exactly; saves RPC calls)
 const ceilDiv = (a, b) => (a + b - 1n) / b;
 function localQuoteBuy(inf, usdcIn) {
-  const net = usdcIn - (usdcIn * FEE_BPS) / BPS;
+  const net = usdcIn - (usdcIn * feeOf(inf.home)) / BPS;
   const k = inf.vUsdc * inf.tReserve;
   return inf.tReserve - ceilDiv(k, inf.vUsdc + net);
 }
@@ -2927,7 +2961,7 @@ function localQuoteSell(inf, amount) {
   const k = inf.vUsdc * inf.tReserve;
   let gross = inf.vUsdc - ceilDiv(k, inf.tReserve + amount);
   if (gross > inf.raised) gross = inf.raised;
-  return gross - (gross * FEE_BPS) / BPS;
+  return gross - (gross * feeOf(inf.home)) / BPS;
 }
 // A Trade log carries the resulting price, and liveTail already fetches those
 // logs off the free endpoint. Preferring that value means a trade updates every
@@ -2964,12 +2998,12 @@ async function readPoolUsdc(addr) {
     const pool = await poolOf(addr);
     if (!pool || pool === ethers.ZeroAddress) return;
     // the pool holds USDC through its 6-decimal ERC-20 face; the page counts in native 18
-    const face = new ethers.Contract(dex.usdc, ["function balanceOf(address) view returns (uint256)"], readProvider);
+    const face = new ethers.Contract((await dexOf(addr)).usdc, ["function balanceOf(address) view returns (uint256)"], readProvider);
     poolUsdc[addr] = BigInt(await rpc(() => face.balanceOf(pool))) * 10n ** 12n;
     if (currentToken === addr && tokenInfo[addr]) paintCaps(tokenInfo[addr], addr);
   } catch (e) { console.warn("pool usdc read failed", e); }
 }
-const progBps = (inf) => inf.graduated ? 10_000n : (inf.raised * BPS) / gradTarget;
+const progBps = (inf) => inf.graduated ? 10_000n : (inf.raised * BPS) / gradOf(inf);
 // A token belongs under "Graduating" once it is at or past the graduation line: the
 // ones that already crossed it, then those within reach of the 5,000 USDC target.
 // Both the left rail and the floor share this, so the two tabs can't disagree — and
@@ -2977,7 +3011,8 @@ const progBps = (inf) => inf.graduated ? 10_000n : (inf.raised * BPS) / gradTarg
 // 0.2% of the target, reading as if all of them were about to graduate.
 const GRADUATING_MIN_PCT = 50;
 const isGraduating = (inf) => inf.graduated || Number(progBps(inf)) / 100 >= GRADUATING_MIN_PCT;
-const normInfo = (r) => ({
+const normInfo = (r, home) => ({
+  home,
   creator: r.creator, createdBlock: r.createdBlock, graduated: r.graduated,
   vUsdc: BigInt(r.vUsdc), tReserve: BigInt(r.tReserve), raised: BigInt(r.raised),
   metadataURI: r.metadataURI
@@ -3045,7 +3080,7 @@ const cssVar = (name) =>
   if (tick()) return;
   const timer = setInterval(() => { if (tick()) clearInterval(timer); }, 1000);
 })();
-$("footPlatform").textContent = CFG.platform;
+$("footPlatform").textContent = PLATFORMS.slice().reverse().join(" · ");
 
 // ---- multi-wallet support (EIP-6963).
 // Wallets announce themselves via eip6963:announceProvider, so MetaMask, OKX, Rabby etc.
@@ -3747,20 +3782,34 @@ async function switchAccount() {
 
 // ------- fees (creator claim for everyone-but-active-only-for-creators, platform claim for owner)
 // Multiple owners are supported; membership is queried per-address and cached.
-const ownerCache = {};
-let cfDeadlineTs = 0, cfPot = 0n;
+const ownerCache = {}; // wallet -> the platforms it owns a share of
+// A creator with coins on two platforms has a pot, and a deadline, on each. The panel adds up
+// what can still be collected and counts down to the nearer deadline; Collect takes them all.
+let cfDeadlineTs = 0, cfPot = 0n, cfLive = [];
 async function refreshFees() {
   if (!userAddr) return;
   try {
     $("feeBar").style.display = "block"; // fee panel is only for connected users
     const key = userAddr.toLowerCase();
-    if (ownerCache[key] === undefined) ownerCache[key] = await rpc(() => platform.isOwner(userAddr));
-    cfPot = BigInt(await rpc(() => platform.creatorFees(userAddr)));
-    cfDeadlineTs = Number(await rpc(() => platform.creatorFeeDeadline(userAddr)));
+    if (ownerCache[key] === undefined) {
+      const owned = [];
+      for (const p of PLATFORMS) if (await rpc(() => contracts[p].isOwner(userAddr))) owned.push(p);
+      ownerCache[key] = owned;
+    }
+    const pots = [];
+    for (const p of PLATFORMS) {
+      const pot = BigInt(await rpc(() => contracts[p].creatorFees(userAddr)));
+      if (pot > 0n) pots.push({ p, pot, until: Number(await rpc(() => contracts[p].creatorFeeDeadline(userAddr))) });
+    }
+    const nowTs = Math.floor(Date.now() / 1000);
+    cfLive = pots.filter((x) => x.until > nowTs);
+    const shown = cfLive.length ? cfLive : pots; // all expired: say so, as before
+    cfPot = shown.reduce((t, x) => t + x.pot, 0n);
+    cfDeadlineTs = shown.length ? Math.min(...shown.map((x) => x.until)) : 0;
     renderCreatorFee();
     // owner-only UI: platform address (footer) + platform-fee controls. Re-evaluated each
     // refresh so switching to a non-owner account hides them again.
-    const isOwner = !!ownerCache[key];
+    const isOwner = ownerCache[key].length > 0;
     $("footPlatformLine").style.display = isOwner ? "inline" : "none";
     $("pfStat").style.display = isOwner ? "block" : "none";
     $("pfClaim").style.display = isOwner ? "inline-block" : "none";
@@ -3768,7 +3817,8 @@ async function refreshFees() {
     if (isOwner) {
       // Each owner withdraws only their own share. A platform from before per-owner fees
       // has no ownerFees(), only the shared pool, so fall back to that.
-      const pf = await rpc(() => platform.ownerFees(userAddr)).catch(() => rpc(() => platform.platformFees()));
+      let pf = 0n;
+      for (const p of ownerCache[key]) pf += await rpc(() => contracts[p].ownerFees(userAddr)).catch(() => rpc(() => contracts[p].platformFees()));
       $("pfAmt").textContent = fmt(pf, 4) + " USDC";
       $("pfClaim").disabled = pf === 0n;
     }
@@ -3792,39 +3842,48 @@ setInterval(renderCreatorFee, 30_000);
 $("cfClaim").onclick = async () => {
   if (!signer) return toast("Connect first");
   try {
-    const tx = await platform.connect(signer).claimCreatorFees({ chainId: CFG.chainId });
+    for (const { p } of cfLive.slice()) await claimFrom(p);
+  } catch (e) { tradeFail(e, "Transaction failed"); }
+  refreshFees(); refreshNativeBalance();   // the pots just landed in the wallet
+};
+async function claimFrom(p) {
+    const tx = await contracts[p].connect(signer).claimCreatorFees({ chainId: CFG.chainId });
     toast("Collecting…"); const rcpt = await tx.wait();
     // The contract decides at mining time: a claim sent in the last minute of the window
     // can land after it, and then the pot goes to the platform (CreatorFeesExpired) rather
     // than to the wallet (FeesClaimed). The receipt says which, so the page does too.
-    const mine = (rcpt.logs || []).filter((lg) => String(lg.address).toLowerCase() === String(CFG.platform).toLowerCase());
+    const mine = (rcpt.logs || []).filter((lg) => String(lg.address).toLowerCase() === p.toLowerCase());
     const expired = mine.find((lg) => lg.topics[0] === ethers.id("CreatorFeesExpired(address,uint256)"));
     const claimed = mine.find((lg) => lg.topics[0] === ethers.id("FeesClaimed(address,uint256)"));
     const amount = (lg) => { try { return fmt(ethers.AbiCoder.defaultAbiCoder().decode(["uint256"], lg.data)[0], 4); } catch { return fmt(cfPot, 4); } };
     if (expired && !claimed) toast("Too late: the window closed while the claim was mining, " + amount(expired) + " USDC went to the platform");
     else toast("CREATOR FEES CLAIMED! +" + (claimed ? amount(claimed) : fmt(cfPot, 4)) + " USDC");
-    refreshFees(); refreshNativeBalance();   // the pot just landed in the wallet
-  } catch (e) { tradeFail(e, "Transaction failed"); }
-};
+}
 $("pfClaim").onclick = async () => {
   if (!signer) return toast("Connect first");
   try {
-    const tx = await platform.connect(signer).withdrawPlatformFees(userAddr, { chainId: CFG.chainId });
-    toast("Collecting…"); await tx.wait();
+    for (const p of ownerCache[userAddr.toLowerCase()] || []) {
+      const due = await rpc(() => contracts[p].ownerFees(userAddr)).catch(() => rpc(() => contracts[p].platformFees()));
+      if (due === 0n) continue;
+      const tx = await contracts[p].connect(signer).withdrawPlatformFees(userAddr, { chainId: CFG.chainId });
+      toast("Collecting…"); await tx.wait();
+    }
     toast("PLATFORM FEES CLAIMED!");
     refreshFees(); refreshNativeBalance();
   } catch (e) { tradeFail(e, "Transaction failed"); }
 };
 $("pfSweep").onclick = async () => {
   if (!signer) return toast("Connect first");
-  const creators = [...new Set(Object.values(tokenInfo).map(i => i.creator))];
   let swept = 0;
-  for (const c of creators) {
-    try {
-      if (!(await rpc(() => platform.creatorFeeExpired(c)))) continue;
-      const tx = await platform.connect(signer).sweepExpired(c, { chainId: CFG.chainId });
-      await tx.wait(); swept++;
-    } catch (e) { console.error(e); }
+  for (const p of PLATFORMS) {
+    const creators = [...new Set(Object.values(tokenInfo).filter((i) => i.home === p).map((i) => i.creator))];
+    for (const c of creators) {
+      try {
+        if (!(await rpc(() => contracts[p].creatorFeeExpired(c)))) continue;
+        const tx = await contracts[p].connect(signer).sweepExpired(c, { chainId: CFG.chainId });
+        await tx.wait(); swept++;
+      } catch (e) { console.error(e); }
+    }
   }
   toast(swept ? `Swept ${swept} expired pot(s) into platform fees` : "No expired creator pots");
   refreshFees();
@@ -3840,14 +3899,16 @@ function loadImmutable() {
     for (const [a, m] of Object.entries(c.meta || {})) {
       if (m && typeof m.name === "string" && typeof m.symbol === "string") tokenMeta[a] = m;
     }
-    return c.addrs.filter((a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a));
+    const addrs = c.addrs.filter((a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a));
+    for (const a of addrs) if (!tokenInfo[a]) seenOn[a] = contracts[(c.home || {})[a]] ? c.home[a] : HOME;
+    return addrs;
   } catch { return []; }
 }
 function saveImmutable(addrs) {
   try {
-    const meta = {};
-    for (const a of addrs) if (tokenMeta[a]) meta[a] = tokenMeta[a];
-    localStorage.setItem(IMMUTABLE_KEY, JSON.stringify({ addrs, meta }));
+    const meta = {}, home = {};
+    for (const a of addrs) { if (tokenMeta[a]) meta[a] = tokenMeta[a]; home[a] = homeOf(a); }
+    localStorage.setItem(IMMUTABLE_KEY, JSON.stringify({ addrs, meta, home }));
   } catch {} // quota or private mode — the cache is an optimisation, not a dependency
 }
 
@@ -3877,6 +3938,13 @@ async function discoverNow(expect = null, tries = 8) {
   return false;
 }
 
+/** How many coins each platform has, in PLATFORMS order. */
+async function countCoins() {
+  const out = [];
+  for (const p of PLATFORMS) out.push(Number(await rpc(() => contracts[p].tokensCount())));
+  return out;
+}
+
 async function loadTokens() {
   if (loading) return;
   loading = true;
@@ -3884,7 +3952,8 @@ async function loadTokens() {
   await feeReady; // local quotes need the platform's own fee
   try {
     if (gradTarget === null) {
-      gradTarget = BigInt(await rpc(() => platform.gradTarget()));
+      for (const p of PLATFORMS) gradAt[p] = BigInt(await rpc(() => contracts[p].gradTarget()));
+      gradTarget = gradAt[HOME];
       $("statGrad").textContent = fmt(gradTarget, 0) + " USDC";
     }
     // Prices already moved with the Trade logs, so an ordinary cycle has nothing
@@ -3896,18 +3965,25 @@ async function loadTokens() {
       return;
     }
     lastCountPoll = Date.now();
-    const count = Number(await rpc(() => platform.tokensCount()));
+    const counts = await countCoins();
+    const count = counts.reduce((x, y) => x + y, 0);
     $("statCount").textContent = String(count);
     rememberHero();
     $("empty").style.display = count === 0 ? "block" : "none";
     // allTokens is append-only and an ERC20's name/symbol never change, yet every
     // load re-read all of it: four serialised calls per token, 140ms apart. Only
     // the curve state actually needs refetching, so the rest is read once and kept.
-    const addrs = loadImmutable();
-    for (let i = addrs.length; i < count; i++) {
-      addrs.push(await rpc(() => platform.allTokens(i)));
+    const known = loadImmutable(), addrs = [];
+    for (let k = 0; k < PLATFORMS.length; k++) {
+      const p = PLATFORMS[k], list = known.filter((a) => homeOf(a) === p);
+      for (let i = list.length; i < counts[k]; i++) {
+        const a = await rpc(() => contracts[p].allTokens(i));
+        seenOn[a] = p;
+        list.push(a);
+      }
+      list.length = counts[k];            // a redeploy can only ever shorten it
+      addrs.push(...list);
     }
-    addrs.length = count;                 // a redeploy can only ever shorten it
     // Paint as the data lands. Every read is serialised behind one queue, so
     // waiting for all of them before the first card left a cold load looking dead
     // for ten seconds even though the first token was ready after three calls.
@@ -3923,7 +3999,7 @@ async function loadTokens() {
       // an already-known curve is re-read only when it traded; the rest are
       // exactly as the last read left them
       if (!tokenInfo[addr] || dirtyTokens.has(addr)) {
-        tokenInfo[addr] = normInfo(await rpc(() => platform.info(addr)));
+        tokenInfo[addr] = normInfo(await rpc(() => platformOf(addr).info(addr)), homeOf(addr));
         dirtyTokens.delete(addr);
       }
       ready.push(addr);
@@ -3990,7 +4066,7 @@ function pct24(addr) {
     for (const r of statsIdx.recent) {
       if (r.tk === addr && r.t > 0n && (!earliest || r.b < earliest.b)) earliest = r;
     }
-    if (earliest) base = (curveSide(earliest.u, earliest.buy) * WAD) / earliest.t;
+    if (earliest) base = (curveSide(earliest.u, earliest.buy, addr) * WAD) / earliest.t;
   }
   if (!base) return null;
   return Number(((last - base) * 10000n) / base) / 100;
@@ -4239,7 +4315,7 @@ async function imageFromEvent(addr) {
   let out = "";
   try {
     const logs = await rpc(() => logProvider.getLogs({
-      address: CFG.platform,
+      address: homeOf(addr),
       topics: [IMAGE_TOPIC, ethers.zeroPadValue(addr, 32)],
       fromBlock: created, toBlock: created
     }), 4, "img");
@@ -4669,7 +4745,7 @@ function renderMyCoins() {
   }).sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0));
   if (!rows.length && cfPot === 0n) { box.style.display = "none"; return; }
   const total = rows.reduce((t, r) => t + r.value, 0n);
-  const status = (r) => migratedSet.has(r.a) ? "on Uniswap" : r.inf.graduated ? "graduated" : gradTarget ? `${Math.min(100, Number((r.inf.raised * 1000n) / gradTarget) / 10).toFixed(1)}% to graduation` : "";
+  const status = (r) => migratedSet.has(r.a) ? "on Uniswap" : r.inf.graduated ? "graduated" : gradOf(r.inf) ? `${Math.min(100, Number((r.inf.raised * 1000n) / gradOf(r.inf)) / 10).toFixed(1)}% to graduation` : "";
   let fee = "";
   if (cfPot > 0n) {
     const left = cfDeadlineTs - Math.floor(Date.now() / 1000);
@@ -5444,7 +5520,7 @@ async function holdersPage(addr, cursor) {
 }
 const holderSysName = (st, a) => {
   a = String(a || "").toLowerCase();
-  return a === String(CFG.platform).toLowerCase() ? "Bonding curve" : st.pool && a === st.pool ? "Uniswap pool" : a === DEAD_ADDR ? "Burned" : "";
+  return isPlatform(a) ? "Bonding curve" : st.pool && a === st.pool ? "Uniswap pool" : a === DEAD_ADDR ? "Burned" : "";
 };
 const holderWallets = (st) => st.raw.filter((x) => !holderSysName(st, x.a));
 /** Reads the explorer's next pages until page k's wallets are all in, or the list ends. */
@@ -5571,7 +5647,11 @@ addEventListener("resize", fitHolders);
 if (window.ResizeObserver) { const s = document.querySelector(".tp-side"); if (s) new ResizeObserver(() => fitHolders()).observe(s); }
 async function refreshTrade() {
   if (!currentToken) return;
-  tokenInfo[currentToken] = normInfo(await rpc(() => platform.info(currentToken)));
+  {
+    const t = currentToken, home = homeOf(t);
+    const fresh = normInfo(await rpc(() => contracts[home].info(t)), home);
+    tokenInfo[t] = fresh;
+  }
   const inf = tokenInfo[currentToken];
   const st = tradeStats[currentToken] || {};
   paintCaps(inf, currentToken);
@@ -5585,8 +5665,8 @@ async function refreshTrade() {
   if (moved) { paintCaps(inf, currentToken); readPoolUsdc(currentToken); }
   // on a platform built with Uniswap v3 a graduated curve is closed, waiting for its move
   const reopened = !moved && reopenedSet.has(currentToken);
-  const waiting = !moved && inf.graduated && migrationOn && !reopened;
-  const open = waiting ? await migrationsOpenNow() : false;
+  const waiting = !moved && inf.graduated && canMigrate[homeOf(currentToken)] && !reopened;
+  const open = waiting ? await migrationsOpenNow(currentToken) : false;
   const raisedTxt = ` · raised ${fmt(inf.raised, 2)} USDC`;
   if (moved) $("tBarLabel").textContent = "★ GRADUATED · now trading on Uniswap v3";
   else if (waiting) $("tBarLabel").textContent = (open
@@ -5595,7 +5675,7 @@ async function refreshTrade() {
   else if (reopened) $("tBarLabel").textContent = "★ GRADUATED · back on the curve until it moves to Uniswap v3" + raisedTxt;
   else if (inf.graduated) $("tBarLabel").textContent = "★ GRADUATED · trading continues" + raisedTxt;
   // "raised", not market cap: the curve graduates on the USDC that actually went into it
-  else $("tBarLabel").textContent = pct.toFixed(1) + "% to graduation" + raisedTxt + (gradTarget !== null ? ` of ${fmt(gradTarget, 0)} · graduation is by USDC raised, not market cap` : "");
+  else $("tBarLabel").textContent = pct.toFixed(1) + "% to graduation" + raisedTxt + (gradOf(inf) != null ? ` of ${fmt(gradOf(inf), 0)} · graduation is by USDC raised, not market cap` : "");
   // a closed curve's form gives way to where the coin trades now, or is about to
   const closed = moved || waiting;
   $("tUni").style.display = closed ? "flex" : "none";
@@ -5708,8 +5788,8 @@ $("tGo").onclick = async () => {
   const wei = exactWei !== null ? exactWei : (parseFloat($("tAmt").value || "0") ? ethers.parseEther($("tAmt").value) : 0n);
   if (!wei || wei <= 0n) return toast("Enter an amount");
   try {
-    const inf = tokenInfo[currentToken];
-    const c = platform.connect(signer);
+    const inf = tokenInfo[currentToken], home = homeOf(currentToken);
+    const c = contracts[home].connect(signer); // the coin's own platform, never another one
     let rcpt;
     if (isBuy) {
       const q = localQuoteBuy(inf, wei);
@@ -5719,11 +5799,11 @@ $("tGo").onclick = async () => {
       toast("Buying…"); rcpt = await tx.wait(); toast("GET! +" + fmt(q, 2));
     } else {
       const t = new ethers.Contract(currentToken, ERC20, signer);
-      const allowance = await t.allowance(userAddr, CFG.platform);
+      const allowance = await t.allowance(userAddr, home);
       // Exactly what this sale needs, never unlimited: wallet scanners (Zerion's, Rabby's)
       // mark an unlimited approval to a young contract as a malicious request, and a holder
       // is right to be wary of one. It costs one approval per sale; the sale is still safe.
-      if (allowance < wei) { toast("Approving " + fmt(wei, 2) + " $" + ((tokenMeta[currentToken] || {}).symbol || "") + "…"); await (await t.approve(CFG.platform, wei, { chainId: CFG.chainId })).wait(); }
+      if (allowance < wei) { toast("Approving " + fmt(wei, 2) + " $" + ((tokenMeta[currentToken] || {}).symbol || "") + "…"); await (await t.approve(home, wei, { chainId: CFG.chainId })).wait(); }
       const q = localQuoteSell(inf, wei);
       const tx = await c.sell(currentToken, wei, applySlip(q), { chainId: CFG.chainId });
       toast("Selling…"); rcpt = await tx.wait(); toast("SOLD! +" + fmt(q, 4) + " USDC");
@@ -5752,7 +5832,7 @@ $("tGo").onclick = async () => {
 function ingestReceipt(rcpt) {
   if (!rcpt || !statsIdx || statsIdx.hi === null) return;
   const mine = (rcpt.logs || []).filter((lg) =>
-    String(lg.address).toLowerCase() === String(CFG.platform).toLowerCase() && lg.topics[0] === TRADE_TOPIC);
+    isPlatform(lg.address) && lg.topics[0] === TRADE_TOPIC);
   if (!mine.length) return;
   latestBlock = Math.max(latestBlock || 0, rcpt.blockNumber || 0);
   ingestLogs(mine, true);
@@ -5852,7 +5932,7 @@ async function computeTrust(addr) {
     ? `<a href="${esc(CFG.explorer)}/address/${esc(addr)}" target="_blank" rel="noopener">verified contract ↗</a>`
     : "the contract";
   box.innerHTML = `<div class="tbadges">${badges.join("")}</div>
-    <div class="tnote">${migrationOn
+    <div class="tnote">${canMigrate[homeOf(addr)]
       ? "Reserves are locked in the bonding curve, and at graduation they move into a Uniswap v3 pool whose position the platform contract holds for good."
       : "Reserves are locked in the bonding curve. There is no LP to pull and no migration step."}
       Dev % is the creator's live balance vs circulating supply.
@@ -5882,7 +5962,7 @@ function renderComments(addr) {
   // enable posting only for a connected holder / creator / owner
   const holds = userAddr && (userTokenBal > 0n
     || userAddr.toLowerCase() === creator
-    || ownerCache[userAddr.toLowerCase()] === true);
+    || (ownerCache[userAddr.toLowerCase()] || []).includes(homeOf(addr)));
   $("tCommentGo").disabled = !holds;
   $("tCommentHint").textContent = !userAddr ? "Connect a wallet to comment."
     : holds ? "Comment is stored on-chain (gas only)."
@@ -5893,7 +5973,7 @@ $("tCommentGo").onclick = async () => {
   const text = $("tCommentInput").value.trim();
   if (!text) return;
   try {
-    const tx = await platform.connect(signer).comment(currentToken, text, { chainId: CFG.chainId });
+    const tx = await platformOf(currentToken).connect(signer).comment(currentToken, text, { chainId: CFG.chainId });
     toast("Posting…"); await tx.wait();
     $("tCommentInput").value = "";
     toast("Comment posted!");
@@ -6036,8 +6116,9 @@ const LAUNCH_WATCH_MS = 10_000;
 setInterval(async () => {
   if (document.hidden || loading || !shownAddrs.length) return;
   try {
+    // the earlier platforms take no launches from this site; the regular poll still counts them
     const n = Number(await rpc(() => platform.tokensCount(), 1));
-    if (n > shownAddrs.length) discoverNow();
+    if (n > shownAddrs.filter((a) => homeOf(a) === HOME).length) discoverNow();
   } catch {} // the next tick asks again
 }, LAUNCH_WATCH_MS);
 
@@ -6071,7 +6152,7 @@ async function liveTail() {
     latestBlock = tip;
     const to = Math.min(tip, statsIdx.hi + CHUNK);
     const logs = await rpc(() => logProvider.getLogs({
-      address: CFG.platform,
+      address: PLATFORMS,
       topics: [[TRADE_TOPIC, COMMENT_TOPIC, CREATED_TOPIC]],
       fromBlock: statsIdx.hi + 1,
       toBlock: to,
