@@ -22,6 +22,9 @@ window.ANEWONE_CONFIG = {
     // launch night, which is why the scanner wrote null; it opened to the public on 17 Sep 2026.
     explorer: "https://explorer.arc.io",
     platform: "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5",
+    // Earlier platforms, oldest first. The contract cannot be upgraded: a new version is a new
+    // address in `platform`, the old one moves here, and its coins keep trading where they are.
+    legacyPlatforms: [],
     noah: "0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128",
   },
   /* MAINNET_BLOCK_END */
@@ -75,6 +78,7 @@ window.ANEWONE_CONFIG = {
     ],
     explorer: "https://testnet.arcscan.app",
     platform: "0x99Bd23c2DD814055a4A2438912C6b4eD2Ae9Ebcf",
+    legacyPlatforms: [],
     noah: "0x0D1ac2a7FCdd8bF74EEC839DF4ED909071296a49",
   },
   // Where a coin trades once it has graduated into Uniswap v3; {token} and {usdc} are filled
