@@ -442,6 +442,8 @@ function shape(floor, live = LIVE_NONE) {
     const venue = curveOpen ? "bonding-curve" : t.migrated ? "uniswap-v3" : "migrating";
     return {
       address: addr,
+      // the platform contract this coin lives on: buy, sell and both quotes go to this address
+      contract: t.platform || floor.platform,
       name: t.name,
       symbol: t.symbol,
       creator: t.creator,
@@ -506,7 +508,8 @@ function meta(floor) {
       erc20Decimals: 6,
       note: "USDC is Arc's native currency: prices, gas and fees are all dollars",
     },
-    contract: floor.platform,
+    contract: floor.platform, // where new coins launch
+    contracts: (floor.platforms || [{ addr: floor.platform }]).map((p) => p.addr), // every one, oldest first
     mechanics: {
       model: "constant product bonding curve priced in USDC",
       initialSupply: SUPPLY,
@@ -528,7 +531,7 @@ function meta(floor) {
     // What a terminal needs to trade a coin still on its curve, since this API only reads.
     // Every line here is the contract's own behaviour (src/ANewOne.sol), not a policy of ours.
     trading: {
-      note: "this API only reads. A trade is a transaction from the trader's own wallet straight to the platform contract (contract, above): nothing to register, and no caller is refused for being a bot or a contract",
+      note: "this API only reads. A trade is a transaction from the trader's own wallet straight to the coin's own platform contract (contract, on each coin; a coin stays on the one it launched on): nothing to register, and no caller is refused for being a bot or a contract",
       abi: [
         "function buy(address token, uint256 minTokensOut) payable",
         "function sell(address token, uint256 tokenAmount, uint256 minUsdcOut)",
@@ -538,7 +541,7 @@ function meta(floor) {
       ],
       units: "18 decimals on both sides: token amounts, and USDC as native value, so 1 USDC is 1e18 here, not 1e6 (see quote)",
       buy: "msg.value is the USDC to spend, the fee included, and no approval is needed; the coin goes to msg.sender",
-      sell: "approve the platform contract on the coin first (a plain ERC-20; an allowance of 2^256-1 is never spent down). The USDC, fee deducted, is paid to msg.sender as native value, so a contract that sells needs a receive()",
+      sell: "approve the coin's platform contract on the coin first (a plain ERC-20; an allowance of 2^256-1 is never spent down). The USDC, fee deducted, is paid to msg.sender as native value, so a contract that sells needs a receive()",
       quotes: "quoteBuy takes what buy's msg.value would be, quoteSell a token amount; both count the fee and give exactly what the trade would at the same block. The contract's priceWad() is the curve's spot price and stays frozen at the last curve price after migration; the priceWad each coin carries here follows its priceSource",
       slippage: "minTokensOut and minUsdcOut are the only guard and there is no deadline: set them from a fresh quote less your tolerance",
       antiSnipe: {

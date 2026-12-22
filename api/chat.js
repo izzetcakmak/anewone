@@ -49,11 +49,13 @@ async function floorSummary() {
     const r = await fetch(FLOOR_URL, { signal: AbortSignal.timeout(6000), cache: "no-store" });
     const j = await r.json();
     const target = BigInt(j.gradTarget || "0");
+    const targets = Object.fromEntries((j.platforms || []).map((p) => [p.addr, BigInt(p.gradTarget || "0")]));
     const rows = (j.tokens || []).map((t) => {
       const v = BigInt(t.vUsdc || "0"), res = BigInt(t.tReserve || "0"), raised = BigInt(t.raised || "0");
       const px = res > 0n ? Number((v * WAD) / res) / 1e18 : 0;
       const raisedU = Number(raised) / 1e18;
-      const pct = target > 0n ? Math.min(100, Number((raised * 10000n) / target) / 100) : 0;
+      const goal = targets[t.platform] || target;
+      const pct = goal > 0n ? Math.min(100, Number((raised * 10000n) / goal) / 100) : 0;
       const ageBlocks = j.tip && t.createdBlock ? j.tip - t.createdBlock : 0;
       const ageH = j.blockTimeSec ? (ageBlocks * j.blockTimeSec) / 3600 : 0;
       return { ...t, name: clean(t.name, NAME_MAX), symbol: clean(t.symbol, SYMBOL_MAX), px, raisedU, pct, ageH };
@@ -63,7 +65,7 @@ async function floorSummary() {
     const line = (t) =>
       `${t.symbol} (${t.name}) ${t.addr} — price ${t.px < 0.000001 ? t.px.toExponential(2) : t.px.toFixed(6)} USDC, raised ${t.raisedU.toFixed(2)} USDC (${t.pct.toFixed(1)}% to graduation)${t.graduated ? ", GRADUATED to Uniswap v3" : ""}, age ${t.ageH < 48 ? t.ageH.toFixed(1) + "h" : (t.ageH / 24).toFixed(1) + "d"}, creator ${short(t.creator)}`;
     const text = [
-      `Floor index generated ${j.generatedAt}, Arc block ${j.tip}. ${rows.length} coins launched on the platform ${j.platform}. Graduation target: ${Number(target) / 1e18} USDC raised. Top ${top.length} by USDC raised:`,
+      `Floor index generated ${j.generatedAt}, Arc block ${j.tip}. ${rows.length} coins launched on the platform ${(j.platforms || [{ addr: j.platform }]).map((p) => p.addr).join(" and ")}. Graduation target: ${Number(target) / 1e18} USDC raised. Top ${top.length} by USDC raised:`,
       ...top.map(line),
     ].join("\n");
     floorCache = { at: Date.now(), text, count: rows.length, tip: j.tip };
