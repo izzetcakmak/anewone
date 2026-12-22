@@ -73,15 +73,21 @@ function summary(w, team, final) {
  * Brings the two weeks up to `tip` and returns { week, lastWeek, rolled } for floor.json.
  * logs/logsFrom: the Trade (and other) logs the caller already read over [logsFrom, tip].
  * getLogs(from, to): Trade logs over a block range, for gaps.
+ * platform: the address, or several joined by commas, the board covers; it starts over when that changes,
+ * unless a platform was only added: firstCoin (platform, lowercase -> block of its first coin) shows
+ * that it had nothing to trade in the blocks already read.
+ * feeBps: the trade fee, or a function of the platform address a log came from.
  */
-export async function indexWeek({ platform, rpc, getLogs, tip, tipTs, logs = [], logsFrom = tip + 1, feeBps, log = () => {} }) {
+export async function indexWeek({ platform, rpc, getLogs, tip, tipTs, logs = [], logsFrom = tip + 1, feeBps, firstCoin = {}, log = () => {} }) {
   const team = teamWallets();
-  const fee = BigInt(feeBps);
+  const feeOf = typeof feeBps === "function" ? (a) => BigInt(feeBps(a)) : () => BigInt(feeBps);
   const curTs = weekStart(tipTs), prevTs = curTs - WEEK;
   const cached = load();
   // another deployment (testnet, a redeploy) starts the board over
-  const st = cached && String(cached.platform).toLowerCase() === String(platform).toLowerCase()
-    ? cached : { platform, hi: -1, starts: {}, weeks: [] };
+  const now = String(platform).toLowerCase().split(","), had = String(cached?.platform || "").toLowerCase().split(",");
+  const carries = !!cached && had.every((p) => now.includes(p)) &&
+    now.every((p) => had.includes(p) || (firstCoin[p] ?? Infinity) > cached.hi);
+  const st = carries ? { ...cached, platform } : { platform, hi: -1, starts: {}, weeks: [] };
   for (const ts of [prevTs, curTs]) if (st.starts[ts] == null) st.starts[ts] = await blockAt(rpc, ts, tip);
   for (const k of Object.keys(st.starts)) if (Number(k) < prevTs) delete st.starts[k];
 
@@ -113,7 +119,7 @@ export async function indexWeek({ platform, rpc, getLogs, tip, tipTs, logs = [],
     const trader = "0x" + l.topics[2].slice(26).toLowerCase();
     const isBuy = BigInt(l.topics[3]) === 1n;
     const usdc = BigInt("0x" + l.data.slice(2, 66));
-    const value = isBuy ? usdc : (usdc * BPS) / (BPS - fee); // a sell logs what the seller got after the fee
+    const value = isBuy ? usdc : (usdc * BPS) / (BPS - feeOf(l.address)); // a sell logs what the seller got after the fee
     w.all += value; w.n++;
     w.vol[trader] = (w.vol[trader] || 0n) + value;
     applied++;

@@ -79,9 +79,15 @@ const MAX_SERIES = 600;
 // buys, so both are converted to the amount that actually crossed the curve —
 // identical to curveSide() in docs/index.html, and it must stay identical.
 const BPS = 10_000n;
-// Replaced by the platform's own FEE_BPS() at the start of runFloor, as the page does.
-let FEE_BPS = 100n;
-const curveSide = (u, isBuy) => (isBuy ? (u * (BPS - FEE_BPS)) / BPS : (u * BPS) / (BPS - FEE_BPS));
+// Each platform's own FEE_BPS(), read at the start of runFloor as the page does, and the platform
+// each coin lives on: a coin's trades are converted with the fee of its own contract.
+const FALLBACK_FEE_BPS = 100n;
+let feeAt = {}, homeAt = {}; // platform -> fee; coin -> platform; all lowercase
+const feeOn = (platform) => feeAt[String(platform || "").toLowerCase()] ?? FALLBACK_FEE_BPS;
+const curveSide = (u, isBuy, token) => {
+  const net = BPS - feeOn(homeAt[token]);
+  return isBuy ? (u * net) / BPS : (u * BPS) / net;
+};
 
 // ---------------------------------------------------------------- abi helpers
 // Hand-rolled so the scanner keeps its zero-dependency install; only a handful
@@ -176,7 +182,7 @@ function buildIndex(logs, lo, hi, prior = null) {
     const isBuy = BigInt(lg.topics[3]) === 1n;
 
     const a = agg[token] || (agg[token] = { volAll: 0n, trades: 0, lastBlock: 0 });
-    a.volAll += curveSide(usdc, isBuy);
+    a.volAll += curveSide(usdc, isBuy, token);
     a.trades++;
     if (blockNumber > a.lastBlock) a.lastBlock = blockNumber;
 
@@ -186,7 +192,7 @@ function buildIndex(logs, lo, hi, prior = null) {
     if (blockNumber < e.f) e.f = blockNumber;
 
     const ser = series[token] || (series[token] = []);
-    ser.push({ b: blockNumber, p: priceWad, u: curveSide(usdc, isBuy) });
+    ser.push({ b: blockNumber, p: priceWad, u: curveSide(usdc, isBuy, token) });
 
     if (blockNumber >= cutoff) recent.push({ b: blockNumber, tk: token, tr: trader, u: usdc, t: tokens, buy: isBuy });
   }
@@ -202,7 +208,7 @@ function buildIndex(logs, lo, hi, prior = null) {
   recent.sort((x, y) => x.b - y.b);
   // points from before the volume field carry none; the 24h list fills in what it knows
   const volAt = {};
-  for (const r of recent) (volAt[r.tk] || (volAt[r.tk] = {}))[r.b] = ((volAt[r.tk] || {})[r.b] || 0n) + curveSide(r.u, r.buy);
+  for (const r of recent) (volAt[r.tk] || (volAt[r.tk] = {}))[r.b] = ((volAt[r.tk] || {})[r.b] || 0n) + curveSide(r.u, r.buy, r.tk);
   for (const [tk, arr] of Object.entries(series)) for (const x of arr) if (!x.u && volAt[tk] && volAt[tk][x.b]) x.u = volAt[tk][x.b];
 
   return {
@@ -222,8 +228,8 @@ function buildIndex(logs, lo, hi, prior = null) {
 }
 
 /**
- * The platform the site is actually pointed at — mainnet the moment the scanner
- * flips it live, testnet until then.
+ * The platforms the site is actually pointed at (mainnet the moment the scanner
+ * flips it live, testnet until then), oldest first and the current one last.
  *
  * Read from docs/config.js rather than hardcoded, because that file is what the
  * page loads: if the two ever disagree the floor would index one contract while
@@ -242,9 +248,11 @@ function liveNetwork() {
   // mostly does), then the rest; keyed/domain-locked entries are objects and are skipped
   const urls = [...(net.logRpcs || []), ...(net.rpcs || []), net.rpc]
     .filter((u) => typeof u === "string").filter((u, i, a) => u && a.indexOf(u) === i);
-  return { platform: net.platform, noah: net.noah, mainnet, rpcs: urls };
+  const platforms = [...(net.legacyPlatforms || []), net.platform]
+    .filter((a, i, all) => all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i);
+  return { platform: net.platform, platforms, noah: net.noah, mainnet, rpcs: urls };
 }
-export function livePlatform() { return liveNetwork().platform; }
+export function livePlatforms() { return liveNetwork().platforms; }
 
 // ---------------------------------------------------------------- share cards
 // A link shared to X shows whatever the URL's og tags say, and the crawler never
@@ -349,7 +357,7 @@ function cardHtml(t, imageUrl, chainLabel) {
  * alone: at any real number of coins, rewriting every card on every run would
  * cost a chain call each and a deploy full of unchanged bytes.
  */
-async function writeCards(tokens, platform, chainLabel, log) {
+async function writeCards(tokens, chainLabel, log) {
   let made = 0, kept = 0;
   for (const t of tokens) {
     const dir = path.join(CARD_DIR, t.addr.toLowerCase());
@@ -360,7 +368,7 @@ async function writeCards(tokens, platform, chainLabel, log) {
     if (existing) {
       imageUrl = `${SITE}/t/${t.addr.toLowerCase()}/card.${existing.split(".").pop()}`;
     } else {
-      const art = await tokenArtwork({ ...t, platform });
+      const art = await tokenArtwork(t);
       if (art && art.bytes) {
         mkdirSync(dir, { recursive: true });
         writeFileSync(path.join(dir, "card." + art.ext), art.bytes);
@@ -440,16 +448,16 @@ function decodeSwap(lg, zero) {
  * swaps of the last 24h), series (the newest MAX_SERIES price points) and trimmed, true once
  * older points were dropped, so a reader knows the series does not reach back to the move.
  */
-async function indexPools(platform, tokens, index, prior, tip, log) {
-  const out = {};
-  let events = 0, usdc = null;
+async function indexPools(tokens, index, prior, tip, log) {
+  const out = {}, faces = {}; // faces: platform -> its USDC
+  let events = 0;
   const cutoff = tip - DAY_BLOCKS;
   for (const t of tokens) {
     const addr = t.addr.toLowerCase();
     if (!t.migrated || !t.pool || /^0x0{40}$/.test(t.pool)) continue;
     const was = prior && prior[addr] && prior[addr].pool === t.pool && prior[addr].movedAt ? prior[addr] : null;
     try {
-      usdc = usdc || toAddr(word(await ethCall(platform, SEL.usdc), 0));
+      const usdc = faces[t.platform] || (faces[t.platform] = toAddr(word(await ethCall(t.platform, SEL.usdc), 0)));
       const zero = addr < usdc.toLowerCase();
       let e;
       if (was) {
@@ -463,7 +471,7 @@ async function indexPools(platform, tokens, index, prior, tip, log) {
       } else {
         // the move itself, searched from the coin's last curve trade on, since it comes after
         const from = ((index.agg || {})[addr] || {}).lastBlock || t.createdBlock;
-        const moved = (await fetchLogs(platform, BigInt(from), BigInt(tip), TOPIC_MIGRATED, log))
+        const moved = (await fetchLogs(t.platform, BigInt(from), BigInt(tip), TOPIC_MIGRATED, log))
           .find((lg) => lg.topics[1] && toAddr(lg.topics[1].slice(2)) === addr && lg.topics[2] && toAddr(lg.topics[2].slice(2)) === t.pool.toLowerCase());
         if (!moved) { log(`floor: no Migrated log for ${t.symbol || addr} read yet; its pool waits for the next run`); continue; }
         const b = Number(BigInt(moved.blockNumber)), i = Number(BigInt(moved.logIndex ?? "0x0"));
@@ -580,7 +588,7 @@ async function isCoinPool(kind, coin, a, factory) {
  * A coin created after the tip (its creation seen while this run read the token list) waits for
  * the next run rather than be counted with none of its transfers.
  */
-async function indexHolders(platform, tokens, prior, tip, log) {
+async function indexHolders(platforms, tokens, prior, tip, log) {
   const h = prior && typeof prior.hi === "number" && prior.coins
     ? {
         hi: prior.hi, stats: prior.stats || null, kind: { ...(prior.kind || {}) },
@@ -616,9 +624,10 @@ async function indexHolders(platform, tokens, prior, tip, log) {
   if (behind) log(`floor: holders read to block ${h.hi} of ${tip} (${behind} coins behind); figures wait until every coin is read`);
   // A failure working out the figures keeps the last ones; the balances read this run are kept.
   if (!behind) try {
-    // not holders: nobody (mint and burn ends), the curve, burned coins, and the coin's pools
-    const fixed = new Set([ZERO, platform.toLowerCase(), BURN]);
-    const factory = toAddr(word(await ethCall(platform, SEL.v3Factory), 0));
+    // not holders: nobody (mint and burn ends), the curves, burned coins, and the coin's pools
+    const fixed = new Set([ZERO, ...platforms.map((p) => p.toLowerCase()), BURN]);
+    const factories = {};
+    for (const p of platforms) factories[p] = toAddr(word(await ethCall(p, SEL.v3Factory), 0));
     const stats = { hi: tip, coins: {} };
     for (const t of tokens) {
       const coin = t.addr.toLowerCase(), bal = h.coins[coin].bal;
@@ -626,14 +635,14 @@ async function indexHolders(platform, tokens, prior, tip, log) {
       let inPools = 0n;
       for (const [a, v] of bal.entries()) {
         if (v <= 0n || fixed.has(a)) continue;
-        if (a === String(t.pool || "").toLowerCase() || (await isCoinPool(h.kind, coin, a, factory))) inPools += v;
+        if (a === String(t.pool || "").toLowerCase() || (await isCoinPool(h.kind, coin, a, factories[t.platform]))) inPools += v;
         else held.push(v);
       }
       held.sort((x, y) => (y > x ? 1 : y < x ? -1 : 0));
       const of = (a) => (bal.get(String(a || "").toLowerCase()) || 0n).toString();
       stats.coins[coin] = {
         holders: held.length, top: held.slice(0, TOP_N).map(String),
-        creator: of(t.creator), curve: of(platform), pool: inPools.toString(), burned: of(BURN),
+        creator: of(t.creator), curve: of(t.platform), pool: inPools.toString(), burned: of(BURN),
       };
     }
     h.stats = stats;
@@ -673,14 +682,18 @@ const venueState = (t) => (t ? [t.graduated, t.migrated, t.reopened].map((x) => 
 const GRADUATED_FIELDS = ["migrated", "reopened", "burned", "inPool", "pool", "poolSqrtPriceX96", "poolUsdc", "poolReadAt"];
 
 // ---------------------------------------------------------------- entry point
-export async function runFloor({ platform, log = console.log } = {}) {
-  if (!platform) throw new Error("runFloor: platform address required");
+/** platforms: every platform whose coins the floor shows, oldest first, the current one last. */
+export async function runFloor({ platforms, log = console.log } = {}) {
+  if (!platforms || !platforms.length) throw new Error("runFloor: platform address required");
+  const platform = platforms[platforms.length - 1];
+  const platformKey = platforms.map((p) => p.toLowerCase()).join(",");
   // index the chain the site is actually on: mainnet pool from config.js once live,
   // the shared testnet pool otherwise
   const net = liveNetwork();
   if (net.mainnet && net.rpcs.length) { setRpcPool(net.rpcs); log(`floor: mainnet pool ${net.rpcs.join(", ")}`); }
-  // FEE_BPS(): the fee this platform was built with. curveSide() has to match it exactly.
-  try { FEE_BPS = BigInt(await ethCall(platform, "0xbf333f2c")); } catch {}
+  // FEE_BPS(): the fee each platform was built with. curveSide() has to match it exactly.
+  feeAt = {}; homeAt = {};
+  for (const p of platforms) try { feeAt[p.toLowerCase()] = BigInt(await ethCall(p, "0xbf333f2c")); } catch {}
 
   const tipHex = await rpc("eth_blockNumber", []);
   const tip = BigInt(tipHex);
@@ -696,15 +709,21 @@ export async function runFloor({ platform, log = console.log } = {}) {
     ? (Number(BigInt(bNow.timestamp)) - Number(BigInt(bOld.timestamp))) / 5000
     : 0;
 
-  const count = Number(toBig(word(await ethCall(platform, SEL.tokensCount), 0)));
-  const gradTarget = toBig(word(await ethCall(platform, SEL.gradTarget), 0)).toString();
-  log(`floor: ${count} tokens @ block ${tip}`);
+  const homes = []; // one row per platform: what it holds and the figures its coins are read with
+  for (const addr of platforms) homes.push({
+    addr,
+    tokens: Number(toBig(word(await ethCall(addr, SEL.tokensCount), 0))),
+    gradTarget: toBig(word(await ethCall(addr, SEL.gradTarget), 0)).toString(),
+    feeBps: Number(feeOn(addr)),
+  });
+  const gradTarget = homes[homes.length - 1].gradTarget;
+  log(`floor: ${homes.map((h) => h.tokens).join(" + ")} tokens @ block ${tip}`);
 
   const before = readPublished();
   const tokens = [];
-  for (let i = 0; i < count; i++) {
-    const addr = toAddr(word(await ethCall(platform, SEL.allTokens + encUint(i)), 0));
-    const info = decodeInfo(await ethCall(platform, SEL.info + encAddr(addr)));
+  for (const home of homes) for (let i = 0; i < home.tokens; i++) {
+    const addr = toAddr(word(await ethCall(home.addr, SEL.allTokens + encUint(i)), 0));
+    const info = decodeInfo(await ethCall(home.addr, SEL.info + encAddr(addr)));
     let [name, symbol] = [await callString(addr, SEL.name), await callString(addr, SEL.symbol)];
     // A graduated coin's supply is no longer 1B in anyone's hands: migrate() burns the part of
     // the curve's reserve the raised USDC cannot pair with, and the rest sits in the pool. Read
@@ -715,13 +734,13 @@ export async function runFloor({ platform, log = console.log } = {}) {
     let supply = {};
     if (info.graduated) {
       try {
-        const migrated = toBig(word(await ethCall(platform, SEL.migrated + encAddr(addr)), 0)) === 1n;
-        const reopened = !migrated && toBig(word(await ethCall(platform, SEL.curveReopened + encAddr(addr)), 0)) === 1n;
+        const migrated = toBig(word(await ethCall(home.addr, SEL.migrated + encAddr(addr)), 0)) === 1n;
+        const reopened = !migrated && toBig(word(await ethCall(home.addr, SEL.curveReopened + encAddr(addr)), 0)) === 1n;
         const burned = toBig(word(await ethCall(addr, SEL.balanceOf + encAddr(BURN)), 0));
         let inPool = 0n, pool = null, poolState = {};
         if (migrated) {
-          const factory = toAddr(word(await ethCall(platform, SEL.v3Factory), 0));
-          const usdc = toAddr(word(await ethCall(platform, SEL.usdc), 0));
+          const factory = toAddr(word(await ethCall(home.addr, SEL.v3Factory), 0));
+          const usdc = toAddr(word(await ethCall(home.addr, SEL.usdc), 0));
           const p = toAddr(word(await ethCall(factory, SEL.getPool + encAddr(addr) + encAddr(usdc) + encUint(10000)), 0));
           if (!/^0x0{40}$/.test(p)) {
             pool = p;
@@ -754,19 +773,24 @@ export async function runFloor({ platform, log = console.log } = {}) {
     // $NOAH is Noah's Ark; its on-chain name reads "Noah's Arc" on purpose, for the chain it
     // was the first coin to launch on, and cannot be edited. The index and the cards show the ark.
     if (net.noah && addr.toLowerCase() === net.noah.toLowerCase()) name = "Noah's Ark";
-    tokens.push({ addr, name, symbol, ...info, ...supply });
+    homeAt[addr.toLowerCase()] = home.addr;
+    tokens.push({ addr, platform: home.addr, name, symbol, ...info, ...supply });
   }
 
   const earliest = tokens.length ? Math.min(...tokens.map((t) => t.createdBlock)) : Number(tip);
-  // Resume from the cache when it covers the same platform and starts no later
-  // than the oldest token; otherwise (new deployment, older token discovered)
-  // fall back to a full walk, which is correct if slow.
+  // Resume from the cache when it covers these platforms and starts no later than the
+  // oldest token; otherwise fall back to a full walk, which is correct if slow. A platform
+  // added since the cache was written is covered too when all its coins came after the last
+  // block read: it had nothing to log before them.
   const prior = loadFloorCache();
-  const usable = prior && prior.platform === platform && prior.lo <= earliest && prior.hi < Number(tip);
+  const had = String(prior?.platform || "").toLowerCase().split(",");
+  const joinsLate = !!prior && had.every((p) => platformKey.split(",").includes(p)) &&
+    tokens.every((t) => had.includes(t.platform.toLowerCase()) || t.createdBlock > prior.hi);
+  const usable = joinsLate && prior.lo <= earliest && prior.hi < Number(tip);
   const from = BigInt(usable ? prior.hi + 1 : earliest);
   const lo = usable ? prior.lo : earliest;
 
-  const logs = from <= tip ? await fetchLogs(platform, from, tip, [TOPIC_TRADE, TOPIC_COMMENT], log) : [];
+  const logs = from <= tip ? await fetchLogs(platforms, from, tip, [TOPIC_TRADE, TOPIC_COMMENT], log) : [];
   log(`floor: ${logs.length} new events from block ${from}${usable ? " (incremental)" : " (full scan)"}`);
 
   const index = buildIndex(logs, lo, Number(tip), usable ? prior.index : null);
@@ -774,7 +798,7 @@ export async function runFloor({ platform, log = console.log } = {}) {
   // the last run left them and costs the rest of the run nothing.
   let poolEvents = 0;
   try {
-    const r = await indexPools(platform, tokens, index, usable ? prior.index.pool : null, Number(tip), log);
+    const r = await indexPools(tokens, index, usable ? prior.index.pool : null, Number(tip), log);
     if (Object.keys(r.pool).length) index.pool = r.pool;
     poolEvents = r.events;
     if (poolEvents) log(`floor: ${poolEvents} new swaps in the pools of migrated coins`);
@@ -784,10 +808,10 @@ export async function runFloor({ platform, log = console.log } = {}) {
   }
   // Holders from the coins' Transfer logs (see indexHolders); their state goes to the cache and
   // only the per-coin figures to the index. Anything failing here keeps the last state.
-  const priorHold = prior && prior.platform === platform ? prior.hold || null : null;
+  const priorHold = joinsLate ? prior.hold || null : null;
   let holdState = priorHold;
   try {
-    const r = await indexHolders(platform, tokens, priorHold, Number(tip), log);
+    const r = await indexHolders(platforms, tokens, priorHold, Number(tip), log);
     holdState = r.state;
     if (r.stats) index.hold = r.stats;
   } catch (e) {
@@ -800,8 +824,9 @@ export async function runFloor({ platform, log = console.log } = {}) {
   try {
     if (!bNow) throw new Error("no tip timestamp");
     weekly = await indexWeek({
-      platform, rpc, tip: Number(tip), tipTs: Number(BigInt(bNow.timestamp)), logs, logsFrom: Number(from), feeBps: FEE_BPS, log,
-      getLogs: (a, b) => fetchLogs(platform, BigInt(a), BigInt(b), TOPIC_TRADE, log),
+      platform: platformKey, rpc, tip: Number(tip), tipTs: Number(BigInt(bNow.timestamp)), logs, logsFrom: Number(from), feeBps: feeOn, log,
+      firstCoin: tokens.reduce((m, t) => { const p = t.platform.toLowerCase(); m[p] = Math.min(m[p] ?? Infinity, t.createdBlock); return m; }, {}),
+      getLogs: (a, b) => fetchLogs(platforms, BigInt(a), BigInt(b), TOPIC_TRADE, log),
     });
   } catch (e) {
     log(`floor: week board failed: ${(e && e.message) || e}`);
@@ -818,13 +843,14 @@ export async function runFloor({ platform, log = console.log } = {}) {
   const moved = tokens.filter((t) => venueState(t) !== venueState(before.get(t.addr.toLowerCase())));
   if (moved.length) log(`floor: venue state moved for ${moved.map((t) => t.symbol || t.addr).join(", ")}`);
   // a new week publishes on its own, so the board turns over at Monday 00:00 UTC even on a quiet chain
-  const changed = logs.length > 0 || poolEvents > 0 || holdMoved || weekMoved || !usable || tokens.length !== (prior?.tokenCount ?? -1) || prior.schema !== SCHEMA || moved.length > 0;
-  saveFloorCache({ schema: SCHEMA, platform, lo, hi: Number(tip), tokenCount: tokens.length, index, hold: holdState });
+  const changed = logs.length > 0 || poolEvents > 0 || holdMoved || weekMoved || !usable || tokens.length !== (prior?.tokenCount ?? -1) || prior.platform.toLowerCase() !== platformKey || prior.schema !== SCHEMA || moved.length > 0;
+  saveFloorCache({ schema: SCHEMA, platform: platformKey, lo, hi: Number(tip), tokenCount: tokens.length, index, hold: holdState });
 
   const payload = {
     schema: SCHEMA,
     generatedAt: new Date().toISOString(),
-    platform,
+    platform, // the current one, where new coins launch; every coin names its own
+    platforms: homes,
     tip: Number(tip),
     blockTimeSec,
     gradTarget,
@@ -837,16 +863,15 @@ export async function runFloor({ platform, log = console.log } = {}) {
 
   // one shareable page per coin, so a link posted to X shows the coin
   const chainLabel = liveNetwork().mainnet ? "Arc Network" : "Arc Testnet";
-  await writeCards(tokens, platform, chainLabel, log);
+  await writeCards(tokens, chainLabel, log);
   const kb = Math.round(JSON.stringify(payload).length / 1024);
   log(`floor: ${tokens.length} tokens, ${index.recent.length} recent trades, ${kb} KB` +
       `${changed ? "" : " (unchanged)"} -> docs/data/floor.json`);
   return { tokens: tokens.length, events: logs.length, tip: Number(tip), kb, changed };
 }
 
-// allow a direct run for testing: node monitor/floor.mjs 0x<platform>
+// allow a direct run for testing: node monitor/floor.mjs [0x<platform> ...], oldest first
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  const arg = process.argv[2] || livePlatform();
-  if (!arg) { console.error("platform address not found"); process.exit(1); }
-  await runFloor({ platform: arg });
+  const given = process.argv.slice(2);
+  await runFloor({ platforms: given.length ? given : livePlatforms() });
 }

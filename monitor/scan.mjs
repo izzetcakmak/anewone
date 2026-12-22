@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { bridgeStep } from "./bridge.mjs";
 import { runSnapshot } from "./snapshot.mjs";
-import { runFloor, livePlatform } from "./floor.mjs";
+import { runFloor, livePlatforms } from "./floor.mjs";
 
 const TESTNET_RPC = "https://rpc.testnet.arc.network";
 // Leaderboard refresh cadence. Daily was too slow once the campaign was being
@@ -475,7 +475,7 @@ async function refreshFloor(state, env) {
   state.lastFloorAt = Date.now();
   try {
     // whatever config.js currently points the site at — mainnet once it flips
-    const r = await runFloor({ platform: livePlatform(), log });
+    const r = await runFloor({ platforms: livePlatforms(), log });
     if (!r.changed) { log("floor: nothing new, nothing to publish"); return; }
     // floor.mjs also (re)writes the share cards under docs/t/ (og tags + card.jpg per coin);
     // without them in the publish, a coin's /t/<addr>/ link 404s until someone commits by hand
@@ -614,16 +614,25 @@ async function main() {
       // Graduations into Uniswap v3, once an owner opens migrations. Loaded on demand and
       // fenced off with its own catch: nothing in migrate.mjs can reach the launch, which is
       // over by the time this phase runs.
+      // Every platform the site shows is watched, each in its own try: a coin on an earlier one
+      // still graduates there, and trouble with one must not hold up the others.
+      let watched = [state.platform];
       try {
-        const { migrateStep } = await import("./migrate.mjs");
-        await migrateStep({
-          env, state, saveState, log,
-          notify: (text) => notify(env, text),
-          rpc: state.rpc,
-          platform: state.platform,
-        });
-      } catch (e) {
-        log(`migrate step error: ${(e && e.stack) || e}`);
+        const have = String(state.platform || "").toLowerCase();
+        watched = [state.platform, ...livePlatforms().filter((p) => p.toLowerCase() !== have)];
+      } catch (e) { log(`migrate: config.js not read, watching ${state.platform} only: ${(e && e.message) || e}`); }
+      for (const platform of watched) {
+        try {
+          const { migrateStep } = await import("./migrate.mjs");
+          await migrateStep({
+            env, state, saveState, log,
+            notify: (text) => notify(env, text),
+            rpc: state.rpc,
+            platform,
+          });
+        } catch (e) {
+          log(`migrate step error on ${platform}: ${(e && e.stack) || e}`);
+        }
       }
       return;
     }
