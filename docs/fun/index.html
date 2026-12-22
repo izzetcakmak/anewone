@@ -979,6 +979,7 @@
   .mycoins .msym { font-weight: 700; } .mycoins .mname { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mycoins .mnum { font-family: var(--mono); font-size: 13px; } .mycoins .msub { font-size: 11px; color: var(--faint); }
   .mycoins .mrow button { padding: 8px 14px; font-size: 12px; min-height: 0; }
+  .mycoins .mall { width: 100%; margin-top: 6px; padding: 9px 14px; font-size: 12px; min-height: 0; }
   .mycoins .mtotal { margin-left: auto; font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--accent); }
   .mycoins .mfee { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(var(--gold-rgb), .08); border: 1px solid rgba(var(--gold-rgb), .3); font-size: 12px; }
   .mycoins .mfee button { margin-left: auto; padding: 8px 14px; font-size: 12px; min-height: 0; }
@@ -1693,6 +1694,9 @@
 
   <!-- the guarantees used to be repeated here as chips; they live in the docs now -->
 
+  <!-- above the toolbar: its buttons order the floor, so the floor comes right after it -->
+  <div id="myCoins" class="cpanel mycoins" style="display:none"></div>
+
   <div class="toolbar" id="floor">
     <div class="sorts" id="sortTabs">
       <button data-sort="trending" class="on">Trending</button>
@@ -1730,7 +1734,6 @@
     <button id="fClear">Clear</button>
   </div>
 
-  <div id="myCoins" class="cpanel mycoins" style="display:none"></div>
   <div id="creatorPanel" class="cpanel" style="display:none"></div>
 
   <div id="fundBanner" class="fundbox" style="display:none">
@@ -4027,6 +4030,7 @@ async function loadTokens() {
       indexUntilDone(earliest);
     }
     if (userAddr) refreshFees();
+    if (userAddr && Object.keys(tokenInfo).length !== myBalN) refreshMyCoins();
     setStatus("");
   } catch (e) {
     console.error(e);
@@ -4718,10 +4722,12 @@ const MC3_ADDR = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const mc3 = new ethers.Contract(MC3_ADDR, ["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[])"], readProvider);
 const balIface = new ethers.Interface(["function balanceOf(address) view returns (uint256)"]);
 let myBal = {}, myBalFor = null, myBalTry = 0;
+let myBalN = 0; // coins the last read covered; loadTokens reads again when the floor has grown
 async function refreshMyCoins() {
   if (!userAddr) { myBal = {}; myBalFor = null; renderMyCoins(); return; }
   const who = userAddr, addrs = Object.keys(tokenInfo);
   if (!addrs.length) return;
+  myBalN = addrs.length;
   myBalTry = Date.now();
   try {
     const out = {};
@@ -4735,6 +4741,7 @@ async function refreshMyCoins() {
   } catch (e) { console.warn("my coins", e); }
   renderMyCoins();
 }
+const MY_ROWS = 3; let myAll = false; // the most valuable few, the rest behind a button
 function renderMyCoins() {
   const box = $("myCoins");
   if (!box) return;
@@ -4755,13 +4762,16 @@ function renderMyCoins() {
   }
   box.style.display = "block";
   box.innerHTML = `<div class="chead2"><span class="caddr">🎒 Your coins</span><span class="mtotal">${esc(compactUsd(total))}</span></div>
-    ${rows.map((r) => `<div class="mrow">
+    ${(myAll ? rows : rows.slice(0, MY_ROWS)).map((r) => `<div class="mrow">
       <div><div class="msym">$${esc(r.meta.symbol || "?")}</div><div class="mname">${esc(r.meta.name || r.a)}</div></div>
       <div><div class="mnum">${fmt(r.b, 2)}</div><div class="msub">${esc(status(r))}</div></div>
       <div class="mval"><div class="mnum">${esc(compactUsd(r.value))}</div><div class="msub">at the last price</div></div>
       <button type="button" data-mytrade="${esc(r.a)}">Trade</button>
     </div>`).join("") || `<div class="cnote">No coins in this wallet yet.</div>`}
+    ${rows.length > MY_ROWS ? `<button type="button" id="myAllBtn" class="mall" aria-expanded="${myAll}">${myAll ? "Show less" : `Show all ${rows.length}`}</button>` : ""}
     ${fee}`;
+  const all = document.getElementById("myAllBtn");
+  if (all) all.onclick = () => { myAll = !myAll; renderMyCoins(); };
   const c = document.getElementById("myFeeCollect");
   if (c) c.onclick = () => $("cfClaim").click();
 }
