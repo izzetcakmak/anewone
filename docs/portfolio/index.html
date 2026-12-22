@@ -453,10 +453,13 @@
   const iPlat = new ethers.Interface(["function creatorFees(address) view returns (uint256)", "function creatorFeeDeadline(address) view returns (uint256)"]);
   async function readFun(U, my) {
     const floor = await fetch("../data/floor.json", { cache: "no-cache" }).then((r) => r.json());
-    const toks = floor.tokens || [], plat = floor.platform || arcCfg.platform;
-    const r = await viaPool((p) => multi(p, [...toks.map((t) => q(t.addr, iErc, "balanceOf", [U])), q(plat, iPlat, "creatorFees", [U]), q(plat, iPlat, "creatorFeeDeadline", [U])]));
+    const toks = floor.tokens || [];
+    // creator fees sit in one pot per platform, each with its own deadline
+    const plats = [...new Set([...(floor.platforms || []).map((x) => x.addr), floor.platform || arcCfg.platform].map((x) => String(x).toLowerCase()))];
+    const targets = Object.fromEntries((floor.platforms || []).map((x) => [String(x.addr).toLowerCase(), BigInt(x.gradTarget || 0)]));
+    const r = await viaPool((p) => multi(p, [...toks.map((t) => q(t.addr, iErc, "balanceOf", [U])), ...plats.flatMap((x) => [q(x, iPlat, "creatorFees", [U]), q(x, iPlat, "creatorFeeDeadline", [U])])]));
     if (my !== gen) return;
-    const WAD = 10n ** 18n, grad = floor.gradTarget ? BigInt(floor.gradTarget) : 0n;
+    const WAD = 10n ** 18n, baseGrad = floor.gradTarget ? BigInt(floor.gradTarget) : 0n;
     const rows = [];
     let total = 0;
     toks.forEach((t, i) => {
@@ -464,17 +467,20 @@
       if (!(bal > 0n)) return;
       const px = Number(ethers.formatUnits((BigInt(t.vUsdc) * WAD) / BigInt(t.tReserve), 18)), amt = num(bal, 18), v = amt * px;
       total += v;
+      const grad = targets[String(t.platform || "").toLowerCase()] || baseGrad;
       const st = t.graduated ? "graduated" : grad ? `${(Number((BigInt(t.raised) * 1000n) / grad) / 10).toFixed(1)}% to graduation` : "";
       rows.push({ n: `$${esc(t.symbol)}`, s: `${esc(t.name)} · ${st}`, q: fmt(amt, 2), v, href: `../fun/#t=${t.addr}`, link: "Trade →" });
     });
     rows.sort((a, b) => b.v - a.v);
-    const pot = r[toks.length] ? r[toks.length][0] : 0n, deadline = r[toks.length + 1] ? Number(r[toks.length + 1][0]) : 0;
     const al = [];
-    if (pot > 0n) {
+    plats.forEach((_, k) => {
+      const at = toks.length + k * 2;
+      const pot = r[at] ? r[at][0] : 0n, deadline = r[at + 1] ? Number(r[at + 1][0]) : 0;
+      if (!(pot > 0n)) return;
       const left = deadline - Math.floor(Date.now() / 1000), amt = num(pot, 18);
       if (left > 0) al.push({ cls: left < 2 * 86400 ? "bad" : "", text: `${fmt(amt, 4)} USDC in creator fees to collect within ${Math.floor(left / 86400)}d ${Math.floor((left % 86400) / 3600)}h; after that they go to the platform.`, href: "../fun/", link: "Collect →" });
       else al.push({ cls: "bad", text: `${fmt(amt, 4)} USDC in creator fees expired to the platform.` });
-    }
+    });
     alerts.fun = al;
     paint("fun", "rFun", rows, "No coins from the floor in this wallet.", total);
   }
