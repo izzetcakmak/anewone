@@ -12,8 +12,8 @@ info:
     Two doors to the same data:
     * `/api/basedbot` is free, rate-limited per IP (240/min), cached 15 s at the edge.
     * `/api/agent` is the same API priced per call in USDC under the x402 protocol (v2), settled
-      by Circle's Facilitator Service on Arc mainnet. Call a priced endpoint without a
-      `PAYMENT-SIGNATURE` header and the answer is `402` with the accepted options, in the body
+      by Circle's Facilitator Service on Arc or Base mainnet, whichever the buyer holds USDC on.
+      Call a priced endpoint without a `PAYMENT-SIGNATURE` header and the answer is `402` with the accepted options, in the body
       and base64-encoded in the `PAYMENT-REQUIRED` header. Sign an EIP-3009
       `TransferWithAuthorization` for one of them and retry with the signed payload base64 in
       `PAYMENT-SIGNATURE`; the resource comes back with a `PAYMENT-RESPONSE` header carrying the
@@ -24,6 +24,21 @@ info:
     amounts are whole tokens; `priceWad` and `raisedWei` carry the exact 18-decimal strings. Times
     are unix seconds. No wallet is ever named: holders are a count and concentration shares,
     trades a tape of sides and sizes.
+  x-guidance: |
+    Live market data for every coin launched on A NEW ONE, the launchpad on Arc Network. Call it when
+    you need the price, market cap, liquidity, 24h volume, holder concentration, recent trades or
+    OHLCV candles of a coin on Arc, or a ranked list of coins to choose from.
+
+    Start with GET /api/agent/tokens (sort, limit, q for a name or symbol) to find a coin and its
+    0x address. Then GET /api/agent/{address} for one coin with its holder distribution and last
+    trades, /api/agent/trades for the 24h tape, /api/agent/distribution?address= for holder
+    concentration, /api/agent/candles?address=&tf= for candles (1m, 5m, 15m, 1h, 4h, 1d).
+
+    Every answer is JSON. USD figures are plain dollars, token amounts whole tokens, times unix
+    seconds. Holders are counts and percentages; no wallet is named. Candles cost $0.002 a call, the
+    other data endpoints $0.001, in USDC over x402 on Arc or Base. GET /api/agent is free and lists
+    the fields and current prices. The data is read only: this API does not trade, and it is not
+    investment advice.
   contact:
     name: A NEW ONE
     url: https://x.com/anewone_xyz
@@ -45,6 +60,10 @@ info:
       - network: eip155:5042
         name: Arc
         asset: "0x3600000000000000000000000000000000000000"
+        assetName: USDC
+      - network: eip155:8453
+        name: Base
+        asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
         assetName: USDC
     facilitator: Circle Facilitator Service
     note: payTo and the live price list are in every 402 and in GET /api/agent (payment)
@@ -87,6 +106,10 @@ paths:
       summary: Every coin on the platform
       description: Sorted by 24h volume unless `sort` says otherwise; `graduated` and `q` filter.
       x-x402-price-usdc: 0.001
+      x-payment-info:
+        price: { mode: fixed, currency: USDC, amount: "0.001000" }
+        protocols:
+          - x402: {}
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
         - name: sort
@@ -117,6 +140,10 @@ paths:
       operationId: getToken
       summary: One coin, with its holder distribution and last trades
       x-x402-price-usdc: 0.001
+      x-payment-info:
+        price: { mode: fixed, currency: USDC, amount: "0.001000" }
+        protocols:
+          - x402: {}
       parameters:
         - { name: address, in: path, required: true, schema: { $ref: "#/components/schemas/Address" } }
         - { name: trades, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 20 }, description: How many of its last trades to include }
@@ -146,6 +173,10 @@ paths:
       summary: Trades of the last 24 hours, newest first
       description: Curve trades and, for a migrated coin, its Uniswap v3 pool swaps on the same tape. Without `address`, every coin's.
       x-x402-price-usdc: 0.001
+      x-payment-info:
+        price: { mode: fixed, currency: USDC, amount: "0.001000" }
+        protocols:
+          - x402: {}
       parameters:
         - { name: address, in: query, schema: { $ref: "#/components/schemas/Address" } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
@@ -174,6 +205,10 @@ paths:
       operationId: getDistribution
       summary: Holder count and concentration, no wallet named
       x-x402-price-usdc: 0.001
+      x-payment-info:
+        price: { mode: fixed, currency: USDC, amount: "0.001000" }
+        protocols:
+          - x402: {}
       parameters:
         - { name: address, in: query, required: true, schema: { $ref: "#/components/schemas/Address" } }
       responses:
@@ -201,6 +236,10 @@ paths:
       summary: OHLCV candles in USDC
       description: Built from the coin's indexed price points (at most 600 on the curve) and, once migrated, the newest 600 of its pool plus the swaps since.
       x-x402-price-usdc: 0.002
+      x-payment-info:
+        price: { mode: fixed, currency: USDC, amount: "0.002000" }
+        protocols:
+          - x402: {}
       parameters:
         - { name: address, in: query, required: true, schema: { $ref: "#/components/schemas/Address" } }
         - { name: tf, in: query, schema: { type: string, enum: [1m, 5m, 15m, 1h, 4h, 1d], default: 5m } }

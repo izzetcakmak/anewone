@@ -421,7 +421,7 @@
     caps, liquidity and volume, one coin with its holder concentration and last trades, the 24h trade tape, the
     distribution and OHLCV candles, rate limited per IP. <code>/api/agent</code> serves the same answers priced per call
     in USDC under the <a href="https://developers.circle.com/x402-facilitators/x402" target="_blank" rel="noopener">x402</a>
-    protocol, settled by Circle's Facilitator Service on Arc mainnet: an agent calls an endpoint, receives a
+    protocol, settled by Circle's Facilitator Service on Arc or Base mainnet: an agent calls an endpoint, receives a
     <code>402</code> with the accepted options, signs a USDC authorization and retries. The list, a coin, the tape and
     the distribution cost $0.001 a call, candles $0.002. No wallet is ever named in the data: holders are a count and
     concentration shares. The full contract is the <a href="openapi.yaml">OpenAPI spec</a>.</p>

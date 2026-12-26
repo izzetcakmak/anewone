@@ -13,8 +13,9 @@
 // an EIP-712 signature by the payTo key over this exact request (X402_SELLER_KEY). The key signs
 // proofs only; it never moves funds and the facilitator never sees it.
 //
-// Networks: Arc mainnet by default (eip155:5042, native USDC at 0x3600...0000, ~0.5 s finality).
-// Base and Polygon can be added with X402_NETWORKS; Circle's facilitator settles on those three.
+// Networks: Arc mainnet first (eip155:5042, native USDC at 0x3600...0000, ~0.5 s finality), then Base
+// (eip155:8453), so an agent funded on either can pay. X402_NETWORKS overrides the list; Polygon can
+// be added there, and Circle's facilitator settles on those three.
 // Gateway nanopayments (GatewayWalletBatched, sub-cent and gasless) are the next step: they need
 // @circle-fin/x402-batching on the settle side and are not in this draft.
 //
@@ -68,7 +69,7 @@ function config() {
   const payTo = (process.env.X402_PAY_TO || "").trim();
   const sellerKey = (process.env.X402_SELLER_KEY || "").trim();
   const apiKey = (process.env.CIRCLE_API_KEY || "").trim();
-  const nets = (process.env.X402_NETWORKS || "eip155:5042").split(",").map((s) => s.trim()).filter((n) => NETWORKS[n]);
+  const nets = (process.env.X402_NETWORKS || "eip155:5042,eip155:8453").split(",").map((s) => s.trim()).filter((n) => NETWORKS[n]);
   let prices = DEFAULT_PRICES;
   try { if (process.env.X402_PRICES) prices = { ...DEFAULT_PRICES, ...JSON.parse(process.env.X402_PRICES) }; } catch { /* keep the defaults */ }
   const ok = /^0x[0-9a-fA-F]{40}$/.test(payTo) && (apiKey || /^0x[0-9a-fA-F]{64}$/.test(sellerKey)) && nets.length > 0;

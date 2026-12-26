@@ -134,7 +134,7 @@
       wallet address.</li>
     <li><strong>Agent API</strong> (<code>/api/basedbot</code>, <code>/api/agent</code>): serves the public floor index
       to programs, free or priced per call in USDC under x402. A paid call carries a signed USDC authorization, which
-      Circle's Facilitator settles on Arc; the payer, the amount and the transaction are therefore public on chain, and a
+      Circle's Facilitator settles on Arc or Base, whichever the buyer pays on; the payer, the amount and the transaction are therefore public on chain, and a
       short-lived record of the authorization's nonce is kept in the Redis store to refuse a replay.</li>
   </ul>
   <p>Vercel keeps standard request logs for these functions (IP address, time, path) for a short period, as it

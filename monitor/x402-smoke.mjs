@@ -9,7 +9,9 @@
 //                                                      wallet with Arc testnet USDC from faucet.circle.com
 //   node monitor/x402-smoke.mjs --local               the paywall in-process with a fake request:
 //                                                      503 unconfigured, 402 configured, every
-//                                                      refusal of a bad PAYMENT-SIGNATURE; no network
+//                                                      refusal of a bad PAYMENT-SIGNATURE, then an
+//                                                      unfunded payment the facilitator must refuse;
+//                                                      --network eip155:8453 rehearses it on Base
 import { Wallet, toBeHex, randomBytes } from "ethers";
 
 const args = process.argv.slice(2);
@@ -92,7 +94,7 @@ async function local() {
   const seller = Wallet.createRandom();
   process.env.X402_PAY_TO = seller.address;
   process.env.X402_SELLER_KEY = seller.privateKey;
-  process.env.X402_NETWORKS = "eip155:5042002";
+  process.env.X402_NETWORKS = opt("--network", "eip155:5042002");
   const r402 = await check("configured tokens, no payment", "/api/agent/tokens?limit=2", {}, "402");
   const req = dec(r402.headers["payment-required"]);
   if (req.accepts[0].payTo !== seller.address || req.accepts[0].amount !== "1000") console.log("FAIL 402 shape", req.accepts[0]);
@@ -104,7 +106,7 @@ async function local() {
   const good = await signFor(req.accepts[0], buyer.privateKey);
   const bad = (mut) => enc(mut(JSON.parse(JSON.stringify(good))));
   await check("wrong payTo", "/api/agent/tokens", { "payment-signature": bad((p) => { p.accepted.payTo = buyer.address; return p; }) }, "402 payment does not match");
-  await check("wrong network", "/api/agent/tokens", { "payment-signature": bad((p) => { p.accepted.network = "eip155:8453"; return p; }) }, "402 payment does not match");
+  await check("wrong network", "/api/agent/tokens", { "payment-signature": bad((p) => { p.accepted.network = "eip155:1"; return p; }) }, "402 payment does not match");
   await check("underpaid", "/api/agent/tokens", { "payment-signature": bad((p) => { p.payload.authorization.value = "999"; return p; }) }, "402 authorization value below");
   await check("expired", "/api/agent/tokens", { "payment-signature": bad((p) => { p.payload.authorization.validBefore = "1"; return p; }) }, "402 authorization expired");
   await check("to someone else", "/api/agent/tokens", { "payment-signature": bad((p) => { p.payload.authorization.to = buyer.address; return p; }) }, "402 authorization.to is not payTo");
