@@ -21,10 +21,10 @@ window.ANEWONE_CONFIG = {
     // Arc's official explorer, hosted by Blockscout. It was behind Circle's access login on
     // launch night, which is why the scanner wrote null; it opened to the public on 17 Sep 2026.
     explorer: "https://explorer.arc.io",
-    platform: "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5",
+    platform: "0x29273Ad9DffC9a633C838A3711FB45bC75dD6535",
     // Earlier platforms, oldest first. The contract cannot be upgraded: a new version is a new
     // address in `platform`, the old one moves here, and its coins keep trading where they are.
-    legacyPlatforms: [],
+    legacyPlatforms: ["0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5"],
     noah: "0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128",
   },
   /* MAINNET_BLOCK_END */

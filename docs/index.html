@@ -581,6 +581,7 @@ html[data-theme="light"] .cap-cert{background:rgba(255,255,255,.55);box-shadow:0
   // $NOAH, the platform's Fun token: its curve read live (platform.info), price = vUsdc / tReserve, market cap =
   // price x the tokens that have left the curve. 18-decimal amounts throughout. The pinned row of Arc's 24h list
   // shows it: window.anewoneNoah holds the last read and an "anewone:noah" event announces each new one.
+  // $NOAH lives on the first platform for good, so its curve is always read there
   var PLATFORM = "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5", NOAH = "26cc2b608df6be8ff63c64c9464b2756cc5dc128";
   function usd(n) { return n >= 1e6 ? "$" + (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? "$" + (n / 1e3).toFixed(1) + "K" : "$" + n.toFixed(2); }
   function paintNoah(vUsdc, tReserve) {
@@ -618,7 +619,8 @@ html[data-theme="light"] .cap-cert{background:rgba(255,255,255,.55);box-shadow:0
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var USDC = "0x3600000000000000000000000000000000000000", NOAH = "0x26cc2b608df6be8ff63c64c9464b2756cc5dc128";
-  var PLATFORM = "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5";
+  // new coins launch on PLATFORM; a coin the cached list has without its platform is from the first one
+  var PLATFORM = "0x29273Ad9DffC9a633C838A3711FB45bC75dD6535", FIRST_PLATFORM = "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5";
   var LOGOS = window.ANEWONE_TOKEN_LOGOS || {};
   var CACHE = "anewone_home_swap", IMG_KEY = "anewone_img_" + PLATFORM;
   var IMG_TOPIC = "0x4fe20d8f61958f75787f29537de90577ad84befe73f9f2c69d2b8a0d95770e16"; // TokenImage(address,string)
@@ -756,7 +758,7 @@ html[data-theme="light"] .cap-cert{background:rgba(255,255,255,.55);box-shadow:0
       var t = todo.shift(); if (!t) return Promise.resolve();
       var blk = "0x" + Number(t.block).toString(16);
       return fetch("api/rpc", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getLogs", params: [{ address: PLATFORM, topics: [IMG_TOPIC, "0x000000000000000000000000" + t.a.slice(2)], fromBlock: blk, toBlock: blk }] }) })
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getLogs", params: [{ address: t.pf || FIRST_PLATFORM, topics: [IMG_TOPIC, "0x000000000000000000000000" + t.a.slice(2)], fromBlock: blk, toBlock: blk }] }) })
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (!j || !Array.isArray(j.result)) return; // a relay hiccup stays uncached, so the next visit retries
@@ -794,7 +796,7 @@ html[data-theme="light"] .cap-cert{background:rgba(255,255,255,.55);box-shadow:0
       });
       ((res[1] && res[1].tokens) || []).forEach(function (t) {
         var p = Number(t.vUsdc) / Number(t.tReserve); // both 18 decimals: USDC per coin on the curve
-        add({ a: t.addr, sym: t.symbol, name: t.name, dec: 18, floor: 1, block: t.createdBlock, price: isFinite(p) ? p : 0 });
+        add({ a: t.addr, sym: t.symbol, name: t.name, dec: 18, floor: 1, pf: t.platform, block: t.createdBlock, price: isFinite(p) ? p : 0 });
       });
       var addrs = Object.keys(toks), chunks = [];
       for (var i = 0; i < addrs.length; i += 30) chunks.push(addrs.slice(i, i + 30));
