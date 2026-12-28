@@ -258,14 +258,15 @@
   <p>Every trade pays a flat <strong>1.5% fee</strong>:</p>
   <div class="tw"><table>
     <tr><th>Slice</th><th>Goes to</th><th>Notes</th></tr>
-    <tr><td>0.5%</td><td>Token creator</td><td>Collects in a pot; claimable within a <strong>7-day window</strong> from the moment the pot starts accruing</td></tr>
+    <tr><td>0.5%</td><td>Token creator</td><td>Collects in a pot; claimable within a <strong>7-day window</strong> that every new fee restarts</td></tr>
     <tr><td>1%</td><td>Platform</td><td>Split evenly between the platform owners as it accrues; each owner withdraws only their own share. Also receives creator pots left unclaimed past the window</td></tr>
   </table></div>
-  <p>How the window works: the 7 days start when your pot goes from empty to non-empty, and every fee you earn
-    while the pot is open joins it under the same deadline. Claiming empties the pot, and the next fee starts a
-    new pot with a fresh 7 days. If a pot is not claimed in time, <strong>only that pot</strong> goes to the
-    platform (anyone can trigger the sweep); the very next fee you earn starts a fresh pot and a fresh 7 days, so
-    nothing you earn afterwards is affected. <strong>A creator who claims before the displayed deadline keeps the
+  <p>How the window works: every fee you earn joins your pot and restarts its 7 days, so a pot expires only after a
+    full week with no new fee and no claim. Coins launched before 28 December 2026 trade on the first platform
+    contract, where the 7 days run from the moment the pot goes from empty to non-empty and later fees do not
+    extend them. The two contracts keep separate pots, each with its own deadline. If a pot is not claimed in time,
+    <strong>only that pot</strong> goes to the platform (anyone can trigger the sweep); the very next fee you earn
+    starts a fresh pot and a fresh 7 days, so nothing you earn afterwards is affected. <strong>A creator who claims before the displayed deadline keeps the
     full pot.</strong> Your creator panel shows the pot and the exact time left on it; the window only catches
     pots nobody comes back for. The Arc
     testnet platform predates this schedule and charges 1%, half to the creator.</p>
@@ -438,10 +439,11 @@
   <details class="qa"><summary>Do I keep control of my Google wallet?</summary><p>Yes. It's a non-custodial embedded wallet; neither the platform nor the provider can move your funds. For a large or long-term stash, an injected wallet you fully control is still recommended.</p></details>
 
   <h2 id="addresses">Contracts</h2>
-  <p>Live on Arc mainnet since 16 September 2026. The testnet build stays up for trying the platform without real money.</p>
+  <p>Live on Arc mainnet since 16 September 2026. New coins launch on the current platform contract, deployed on
+    28 December 2026; coins launched before it keep trading on the earlier one. The testnet build stays up for trying the platform without real money.</p>
   <div class="tw"><table>
     <tr><th>Network</th><th>Contract</th><th>Address</th></tr>
-    <tr id="a-main"><td>Arc Mainnet</td><td>Platform</td><td class="mono"><span class="ad"><a href="https://explorer.arc.io/address/0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5" target="_blank" rel="noopener">0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5</a></span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
+    <tr id="a-main"><td>Arc Mainnet</td><td>Platform</td><td class="mono"><span class="ad"><a href="https://explorer.arc.io/address/0x29273Ad9DffC9a633C838A3711FB45bC75dD6535" target="_blank" rel="noopener">0x29273Ad9DffC9a633C838A3711FB45bC75dD6535</a></span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
     <tr><td>Arc Mainnet</td><td>$NOAH (first token)</td><td class="mono"><span class="ad"><a href="https://explorer.arc.io/address/0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128" target="_blank" rel="noopener">0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128</a></span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
     <tr><td>Arc Testnet</td><td>Platform</td><td class="mono"><span class="ad" id="a-platform">see anewone.xyz</span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
     <tr><td>Arc Testnet</td><td>$NOAH (first token)</td><td class="mono"><span class="ad" id="a-noah">see anewone.xyz</span><button type="button" class="cp" title="Copy the address">Copy</button></td></tr>
