@@ -110,12 +110,24 @@ abstract contract UniV3Fixture is Test {
     IUniNFPM internal nfpm;
     IUniRouter internal router;
 
+    /// @dev On a fork of Arc mainnet the factory and the position manager are Uniswap's own,
+    ///      already there, so every test built on this fixture also runs against the deployment
+    ///      the platform will really use:
+    ///
+    ///        forge test --match-contract Migration --fork-url https://rpc.drpc.mainnet.arc.io
     function _deployUniswap() internal {
         vm.etch(ARC_USDC, address(new ArcUSDC()).code);
-        factory = IUniFactory(_deployArtifact("UniswapV3Factory.json", ""));
-        nfpm = IUniNFPM(
-            _deployArtifact("NonfungiblePositionManager.json", abi.encode(address(factory), NO_WETH, address(0)))
-        );
+        if (block.chainid == 5042) {
+            vm.allowCheatcodes(ARC_USDC); // see ANewOneMainnetFork.t.sol: the face is a double there too
+            factory = IUniFactory(0xf0db7b58379503491d857dB50AC9ece64c653918);
+            nfpm = IUniNFPM(0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377);
+            require(address(factory).code.length > 0 && address(nfpm).code.length > 0, "Uniswap not on this fork");
+        } else {
+            factory = IUniFactory(_deployArtifact("UniswapV3Factory.json", ""));
+            nfpm = IUniNFPM(
+                _deployArtifact("NonfungiblePositionManager.json", abi.encode(address(factory), NO_WETH, address(0)))
+            );
+        }
         router = IUniRouter(_deployArtifact("SwapRouter.json", abi.encode(address(factory), NO_WETH)));
         vm.label(ARC_USDC, "USDC");
         vm.label(address(factory), "UniswapV3Factory");
