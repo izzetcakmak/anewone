@@ -110,7 +110,7 @@ virtual 4,000 USDC reserve. Buy or sell any time; the contract is the market mak
 instead of 20M+.
 
 **Fees.** Every trade pays 1.5%. The creator's 0.5% is collected with `claimCreatorFees()` within 7 days of the
-pot starting to accrue; unclaimed pots expire into platform fees (`sweepExpired` is permissionless). The
+creator's latest fee (on the first mainnet platform, of the pot starting to accrue); unclaimed pots expire into platform fees (`sweepExpired` is permissionless). The
 platform's 1% is credited to the owners in equal shares as it accrues, and each owner withdraws only their
 own with `withdrawPlatformFees(to)`; an owner holding a balance cannot be removed until it is withdrawn.
 Withdrawing is the only thing an owner can do. Adding and removing owners, opening migrations and reopening
@@ -139,7 +139,7 @@ The full runbook is in [MIGRATION.md](MIGRATION.md).
 - Creator links must be https; X and Telegram links are restricted to their own domains. Names, descriptions
   and comments are escaped, and images are raster only (no SVG).
 - Security contact: [security.txt](https://anewone.xyz/.well-known/security.txt).
-- 87 forge tests, including migrations against Uniswap's published v3 bytecode, invariant campaigns, and a
+- 117 forge tests, including migrations against Uniswap's published v3 bytecode, invariant campaigns, and a
   rehearsal on a fork of Arc mainnet against the live platform and Uniswap's own deployment
   (`test/ANewOneMainnetFork.t.sol`, see [MIGRATION.md](MIGRATION.md)). No external audit yet.
 
@@ -172,9 +172,13 @@ after that.
 | Network | Platform | $NOAH |
 |---|---|---|
 | Arc Testnet (5042002) | `0x99Bd23c2DD814055a4A2438912C6b4eD2Ae9Ebcf` | `0x0D1ac2a7FCdd8bF74EEC839DF4ED909071296a49` |
-| Arc Mainnet (5042), live since 16 Sep 2026 | `0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5` | `0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128` |
+| Arc Mainnet (5042), new coins since 28 Dec 2026 | `0x29273Ad9DffC9a633C838A3711FB45bC75dD6535` | |
+| Arc Mainnet (5042), first platform, live since 16 Sep 2026 | `0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5` | `0x26Cc2b608Df6be8fF63C64C9464b2756cC5dc128` |
 
-On Arc mainnet the platform points at Uniswap's official v3 deployment: factory
+The contract cannot be upgraded, so the first platform keeps running the original code and its coins keep trading
+there. The current one carries the fixes from the [Olympix scan](OLYMPIX_RESPONSE.md).
+
+On Arc mainnet both platforms point at Uniswap's official v3 deployment: factory
 `0xf0db7b58379503491d857dB50AC9ece64c653918`, position manager `0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377`.
 
 ## Repository layout

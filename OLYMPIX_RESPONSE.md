@@ -12,7 +12,9 @@ Thank you for the scan. Every one of the 18 findings is answered below, grouped 
 
 **Verdicts: 14 true positives, fixed; 4 design decisions, with the mitigation strengthened by the fixes.**
 
-The contract has no upgrade path. The fixes are in the repository and go into the next deployment. The instance on Arc mainnet (`0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5`) runs the scanned code. The section on the live deployment, below, covers what that means for each finding today.
+**Update, 28 December 2026: the fixed contract is deployed on Arc mainnet at `0x29273Ad9DffC9a633C838A3711FB45bC75dD6535`, and new coins launch there.**
+
+The contract has no upgrade path, so the first instance on Arc mainnet (`0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5`) keeps running the scanned code, and its 14 coins stay on it. The section on the live deployment, below, covers what that means for each finding today.
 
 ## Summary
 
@@ -113,13 +115,15 @@ The 29 mutants that still survive:
 
 ## The live deployment
 
-The Arc mainnet contract runs the scanned code, so 5.1.1 to 5.1.4 apply to it until the next deployment. State on 21 December 2026 (block 37,575,783), read from the chain:
+The fixed contract went live on 28 December 2026. Before the deployment the migration suites, the 5.1.4 report case and its fuzz test included, passed on a fork of Arc mainnet against Uniswap's own deployment, and the deployed runtime bytecode was compared with the tested build and matches.
+
+The first platform still runs the scanned code, so 5.1.1 to 5.1.4 keep applying to the 14 coins launched on it. Its state on 21 December 2026 (block 37,575,783), read from the chain:
 
 - Migrations are open.
 - None of the 14 launched coins has graduated. The closest, $NOAH, holds 422 USDC of the 5,000 USDC target.
 - No Uniswap v3 1% pool exists yet for any of the 14 coins.
 
-So no coin is exposed to 5.1.4 or 5.1.2 today. For any coin approaching graduation before the redeploy, we will check whether its pool has been created ahead of the migration. If one has, the admin closes migrations (`setMigrationsOpen(false)`) until the pool is back at the curve price.
+So no coin is exposed to 5.1.4 or 5.1.2 today. For any coin approaching graduation on that contract, we will check whether its pool has been created ahead of the migration. If one has, the admin closes migrations (`setMigrationsOpen(false)`) until the pool is back at the curve price.
 
 ## Test run
 
