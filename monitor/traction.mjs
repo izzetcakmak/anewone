@@ -26,7 +26,10 @@ const SOURCES = [
   { name: "ARC_MAINNET_RPC", url: env.ARC_MAINNET_RPC, chunk: 10000, lanes: 6 },
 ].filter((s) => s.url);
 if (!SOURCES.length) throw new Error("ALCHEMY_ARC_RPC or ARC_MAINNET_RPC missing from .env");
-const PLATFORM = "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5";
+const PLATFORMS = [
+  "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5", // first platform, 16 Sep 2026
+  "0x29273Ad9DffC9a633C838A3711FB45bC75dD6535", // new coins since 28 Dec 2026
+];
 
 const T = {
   created: "0xfe210c99153843bc67efa2e9a61ec1d63c505e379b9dcf05a9520e84e36e6063",
@@ -69,7 +72,7 @@ async function scan({ url, chunk, lanes }) {
         for (let attempt = 0; ; attempt++) {
           try {
             const part = await rpc(url, "eth_getLogs", [
-              { address: PLATFORM, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16) },
+              { address: PLATFORMS, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16) },
             ]);
             logs.push(...part);
             break;

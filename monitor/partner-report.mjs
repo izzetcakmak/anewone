@@ -42,7 +42,10 @@ const SOURCES = [
   { name: "ARC_MAINNET_RPC", url: env.ARC_MAINNET_RPC, chunk: 10000, lanes: 6 },
 ].filter((s) => s.url);
 if (!SOURCES.length) throw new Error("ALCHEMY_ARC_RPC or ARC_MAINNET_RPC missing from .env");
-const PLATFORM = "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5";
+const PLATFORMS = [
+  "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5", // first platform, 16 Sep 2026
+  "0x29273Ad9DffC9a633C838A3711FB45bC75dD6535", // new coins since 28 Dec 2026
+];
 const DEPLOY_BLOCK = 21063125;
 const T = {
   created: "0xfe210c99153843bc67efa2e9a61ec1d63c505e379b9dcf05a9520e84e36e6063",
@@ -69,7 +72,7 @@ async function scan({ url, chunk, lanes }) {
     while (next < ranges.length) {
       const [from, to] = ranges[next++];
       for (let attempt = 0; ; attempt++) {
-        try { logs.push(...(await rpc(url, "eth_getLogs", [{ address: PLATFORM, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16) }]))); break; }
+        try { logs.push(...(await rpc(url, "eth_getLogs", [{ address: PLATFORMS, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16) }]))); break; }
         catch (e) {
           const limited = /429/.test(String(e && e.message));
           if (attempt >= (limited ? 7 : 4)) throw e;
@@ -133,7 +136,7 @@ for (const l of logs) {
 const usd = (wei) => (Number(wei) / 1e18).toFixed(6);
 let total = 0n;
 console.log(`AnewOne.Fun partner report · code "${code}"${month ? ` · ${month} (UTC)` : " · all time"} · Arc block ${head}`);
-console.log(`platform ${PLATFORM} · share ${Number(SHARE_BPS) / 100}% of the platform's part of the fee`);
+console.log(`platforms ${PLATFORMS.join(", ")} · share ${Number(SHARE_BPS) / 100}% of the platform's part of the fee`);
 console.log("");
 console.log(["token", "symbol", "launched (block)", "trades", "fees USDC", "platform USDC", "partner USDC"].join("\t"));
 for (const c of coins.values()) {

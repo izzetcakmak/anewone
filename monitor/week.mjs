@@ -141,17 +141,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     const r = await fetch(URL_, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
     const j = await r.json(); if (j.error) throw new Error(`${method}: ${j.error.message}`); return j.result;
   };
-  const platform = process.argv[2] || "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5";
+  // both mainnet platforms by default; an address, or several joined by commas, picks others
+  const platform = process.argv[2] || "0x3DDA5AD5E74c658aff3d082AFe404a71615B1bc5,0x29273Ad9DffC9a633C838A3711FB45bC75dD6535";
   const getLogs = async (a, b) => {
     const out = [];
     for (let x = a; x <= b; x += 500_000) {
-      out.push(...await rpc("eth_getLogs", [{ address: platform, topics: [TOPIC_TRADE], fromBlock: "0x" + x.toString(16), toBlock: "0x" + Math.min(b, x + 499_999).toString(16) }]));
+      out.push(...await rpc("eth_getLogs", [{ address: platform.split(","), topics: [TOPIC_TRADE], fromBlock: "0x" + x.toString(16), toBlock: "0x" + Math.min(b, x + 499_999).toString(16) }]));
     }
     return out;
   };
   const tip = Number(BigInt(await rpc("eth_blockNumber", [])));
   const tipTs = Number(BigInt((await rpc("eth_getBlockByNumber", ["0x" + tip.toString(16), false])).timestamp));
-  const feeBps = Number(BigInt(await rpc("eth_call", [{ to: platform, data: "0xbf333f2c" }, "latest"])));
+  const feeBps = Number(BigInt(await rpc("eth_call", [{ to: platform.split(",")[0], data: "0xbf333f2c" }, "latest"])));
   const r = await indexWeek({ platform, rpc, getLogs, tip, tipTs, feeBps, log: console.log });
   const usd = (w) => (Number(BigInt(w)) / 1e18).toFixed(2);
   for (const [name, w] of [["last week", r.lastWeek], ["this week", r.week]]) {
